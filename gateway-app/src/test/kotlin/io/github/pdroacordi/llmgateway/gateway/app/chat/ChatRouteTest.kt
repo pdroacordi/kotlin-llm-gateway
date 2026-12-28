@@ -1,6 +1,9 @@
 package io.github.pdroacordi.llmgateway.gateway.app.chat
 
+import io.github.pdroacordi.llmgateway.gateway.app.price
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderResult
+import io.github.pdroacordi.llmgateway.gateway.core.cost.PriceBook
+import io.github.pdroacordi.llmgateway.gateway.core.cost.PriceStorePort
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import io.github.pdroacordi.llmgateway.gateway.core.error.toReply
@@ -44,6 +47,8 @@ import kotlin.uuid.Uuid
 class ChatRouteTest(
     @Autowired unauthenticated: WebTestClient,
     @Autowired private val provider: FakeChatModelPort,
+    @Autowired private val prices: PriceStorePort,
+    @Autowired private val book: PriceBook,
     @LocalServerPort private val port: Int,
 ) {
     private val client = unauthenticated.mutate().defaultHeader("Authorization", TestKeys.BEARER).build()
@@ -131,6 +136,31 @@ class ChatRouteTest(
             .isEqualTo(2)
             .jsonPath("$.usage.total_tokens")
             .isEqualTo(9)
+    }
+
+    private fun costHeader(model: String): String? =
+        post(MINIMAL.replace("mock-chat", model))
+            .returnResult(ByteArray::class.java)
+            .responseHeaders
+            .getFirst("x-gateway-cost-usd")
+
+    @Test
+    fun `a priced reply has its cost, a free one has 0, and one with no price has no header`() {
+        book.price(prices, "mock-priced")
+        book.price(prices, "mock-free", input = "0", output = "0")
+
+        // 14 tokens at 3 USD per million and 2 at 15.
+        assertEquals("0.000072", costHeader("mock-priced"))
+        assertEquals("0", costHeader("mock-free"))
+        assertNull(costHeader("mock-unpriced"))
+    }
+
+    @Test
+    fun `an error on a priced model has no cost header`() {
+        book.price(prices, "mock-priced")
+        provider.answer = { ProviderResult.Failed(ProviderFailure.UpstreamTimeout) }
+
+        assertNull(costHeader("mock-priced"))
     }
 
     @ParameterizedTest

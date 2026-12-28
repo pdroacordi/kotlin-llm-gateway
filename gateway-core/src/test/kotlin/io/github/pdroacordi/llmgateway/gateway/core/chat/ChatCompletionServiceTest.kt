@@ -1,5 +1,14 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallIndex
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallOperation
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallOutcome
+import io.github.pdroacordi.llmgateway.gateway.core.cost.MeteredCall
+import io.github.pdroacordi.llmgateway.gateway.core.cost.TestMeter
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UnpricedReason
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UsageEvent
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UsageEventId
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import io.github.pdroacordi.llmgateway.gateway.core.json.JsonValue
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
@@ -7,8 +16,10 @@ import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Ending
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Generation
 import io.github.pdroacordi.llmgateway.gateway.core.trace.RecordingTrace
+import io.github.pdroacordi.llmgateway.gateway.core.trace.RequestTrace
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Stage
 import io.github.pdroacordi.llmgateway.gateway.core.trace.StageResult
+import io.github.pdroacordi.llmgateway.gateway.core.trace.StageSpan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -40,9 +51,24 @@ class ChatCompletionServiceTest {
     }
 
     private val trace = RecordingTrace()
+    private val metered = TestMeter(DEPLOYMENT)
+
+    private fun event(
+        outcome: CallOutcome,
+        usage: Usage? = null,
+        responseModel: ModelName? = null,
+    ): UsageEvent =
+        UsageEvent(
+            MeteredCall(UsageEventId(REQUEST_ID, CallIndex.FIRST), TestKeys.TEAM_ID, CallOperation.CHAT, DEPLOYMENT),
+            outcome,
+            responseModel,
+            usage,
+            usage?.let(metered::costOf) ?: CallCost.Unpriced(UnpricedReason.USAGE_UNKNOWN),
+            TestMeter.ENDED_AT,
+        )
 
     private fun service(port: ChatModelPort): ChatCompletionService =
-        ChatCompletionService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator(), TestTimeSource())
+        ChatCompletionService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator(), TestTimeSource(), metered.meter)
 
     @Test
     fun `the resolved deployment, the request and its ID reach the port`() =
@@ -61,7 +87,10 @@ class ChatCompletionServiceTest {
 
             val outcome = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
 
-            assertEquals(ChatOutcome.Answered(DEPLOYMENT, COMPLETION, PROVIDER_USAGE), outcome)
+            assertEquals(
+                ChatOutcome.Answered(DEPLOYMENT, COMPLETION, PROVIDER_USAGE, metered.costOf(PROVIDER_USAGE)),
+                outcome,
+            )
             assertFalse((outcome as ChatOutcome.Answered).usage.estimated)
         }
 
@@ -167,6 +196,82 @@ class ChatCompletionServiceTest {
                 service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
             }
             assertEquals(StageResult(Ending.Crashed), trace.onlyResult())
+        }
+
+    @Test
+    fun `an answer is one event, with the cost the caller gets`() =
+        runTest {
+            val port = RecordingPort { ProviderResult.Completed(COMPLETION, PROVIDER_USAGE) }
+
+            val outcome = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) as ChatOutcome.Answered
+
+            assertEquals(event(CallOutcome.ANSWERED, PROVIDER_USAGE, COMPLETION.model), metered.sink.only())
+            assertEquals(metered.sink.only().cost, outcome.cost)
+            assertTrue(outcome.cost is CallCost.Priced)
+        }
+
+    @Test
+    fun `omitted usage is one event with the flagged estimate`() =
+        runTest {
+            service(RecordingPort { ProviderResult.Completed(COMPLETION, null) })
+                .complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+
+            val estimate = UsageEstimator().estimate(REQUEST, COMPLETION)
+            assertEquals(event(CallOutcome.ANSWERED, estimate, COMPLETION.model), metered.sink.only())
+        }
+
+    @Test
+    fun `a call that timed out is one event with no tokens, and a refused one is none`() =
+        runTest {
+            service(RecordingPort { ProviderResult.Failed(ProviderFailure.UpstreamRateLimited(null)) })
+                .complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+            assertTrue(metered.sink.events.isEmpty())
+
+            service(RecordingPort { ProviderResult.Failed(ProviderFailure.UpstreamTimeout) })
+                .complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+            assertEquals(event(CallOutcome.FAILED), metered.sink.only())
+        }
+
+    @Test
+    fun `a cancelled call is one event`() =
+        runTest {
+            val call =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    service(RecordingPort { awaitCancellation() })
+                        .complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+                }
+            call.cancel()
+
+            assertThrows<CancellationException> { call.await() }
+            assertEquals(event(CallOutcome.CANCELLED), metered.sink.only())
+        }
+
+    @Test
+    fun `a bug in the port is one event`() =
+        runTest {
+            assertThrows<IllegalStateException> {
+                service(RecordingPort { error("a bug in the port") })
+                    .complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+            }
+
+            assertEquals(event(CallOutcome.CRASHED), metered.sink.only())
+        }
+
+    // Were the stage inside the meter's hook, this would be a second event with the same ID.
+    @Test
+    fun `a span that fails to end after an answer adds no event`() =
+        runTest {
+            val broken =
+                object : RequestTrace {
+                    override fun begin(stage: Stage) = StageSpan { error("a bug in the trace") }
+                }
+
+            assertThrows<IllegalStateException> {
+                service(RecordingPort { ProviderResult.Completed(COMPLETION, PROVIDER_USAGE) })
+                    .complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, broken)
+            }
+
+            assertEquals(CallOutcome.ANSWERED, metered.sink.only().outcome)
         }
 
     private companion object {

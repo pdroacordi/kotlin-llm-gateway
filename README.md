@@ -24,7 +24,7 @@ An open-source, self-hostable **LLM gateway** and **agent runtime**, in Kotlin a
 - [Agent run](docs/diagrams/sequence-agent-run.md)
 - [Vision](docs/VISION.md) and [decisions](docs/DECISIONS.md)
 
-Hexagonal Gradle modules: a plain-Kotlin core with ports and pure policies; adapters for providers, Redis, Postgres, the broker and OpenTelemetry; Spring Boot apps (WebFlux + coroutines) that wire them.
+Hexagonal Gradle modules: a plain-Kotlin core with ports and pure policies; adapters for providers, Redis, Postgres and OpenTelemetry; Spring Boot apps (WebFlux + coroutines) that wire them.
 
 ## Running locally
 

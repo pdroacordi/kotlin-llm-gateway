@@ -26,7 +26,7 @@ object ChatResponseWriter {
         val choices = body.putArray("choices")
         completion.choices.forEach { choices.add(choice(it, nodes)) }
         body.set("usage", usage(usage, nodes))
-        return body.withExtras(completion.extras, nodes)
+        return body.withExtras(completion.extras, nodes).withGatewayMember()
     }
 
     // OpenAI writes finish_reason after logprobs, so it follows the extras here.

@@ -1,13 +1,24 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallIndex
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallOperation
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallOutcome
+import io.github.pdroacordi.llmgateway.gateway.core.cost.MeteredCall
+import io.github.pdroacordi.llmgateway.gateway.core.cost.TestMeter
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UnpricedReason
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UsageEvent
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UsageEventId
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Ending
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Generation
 import io.github.pdroacordi.llmgateway.gateway.core.trace.RecordingTrace
+import io.github.pdroacordi.llmgateway.gateway.core.trace.RequestTrace
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Stage
 import io.github.pdroacordi.llmgateway.gateway.core.trace.StageResult
+import io.github.pdroacordi.llmgateway.gateway.core.trace.StageSpan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -49,9 +60,24 @@ class ChatCompletionServiceStreamTest {
 
     private val trace = RecordingTrace()
     private val time = TestTimeSource()
+    private val metered = TestMeter(DEPLOYMENT)
+
+    private fun event(
+        outcome: CallOutcome,
+        usage: Usage? = null,
+        responseModel: ModelName? = null,
+    ): UsageEvent =
+        UsageEvent(
+            MeteredCall(UsageEventId(REQUEST_ID, CallIndex.FIRST), TestKeys.TEAM_ID, CallOperation.CHAT, DEPLOYMENT),
+            outcome,
+            responseModel,
+            usage,
+            usage?.let(metered::costOf) ?: CallCost.Unpriced(UnpricedReason.USAGE_UNKNOWN),
+            TestMeter.ENDED_AT,
+        )
 
     private fun service(port: ChatModelPort): ChatCompletionService =
-        ChatCompletionService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator(), time)
+        ChatCompletionService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator(), time, metered.meter)
 
     private fun stream(port: ChatModelPort): Flow<ChatStreamEvent> =
         service(port).stream(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) { summaries += it }
@@ -268,6 +294,110 @@ class ChatCompletionServiceStreamTest {
             assertThrows<IllegalStateException> { events.collect() }
 
             assertEquals(Ending.Passed, trace.onlyResult().ending)
+        }
+
+    @Test
+    fun `a stream with provider usage is one event, with the cost of its usage chunk`() =
+        runTest {
+            val usage = ProviderStreamEvent.Chunk(CHUNK.chunk.copy(choices = emptyList(), usage = USAGE))
+            val asking = REQUEST.copy(streamOptions = StreamOptions(includeUsage = true))
+            val port = RecordingPort { flowOf(CHUNK, usage, ProviderStreamEvent.Completed) }
+
+            val events = service(port).stream(REQUEST_ID, TestKeys.TEAM_ID, asking, trace).toList()
+
+            assertEquals(event(CallOutcome.ANSWERED, USAGE, MODEL), metered.sink.only())
+            assertEquals(
+                listOf(null, metered.sink.only().cost),
+                events.filterIsInstance<ChatStreamEvent.Chunk>().map { it.cost },
+            )
+        }
+
+    @Test
+    fun `a stream cancelled or crashed after its first chunk is one event with the estimate so far`() =
+        runTest {
+            val collecting =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    stream(
+                        RecordingPort {
+                            flow {
+                                emit(CHUNK)
+                                awaitCancellation()
+                            }
+                        },
+                    ).collect()
+                }
+            collecting.cancel()
+            assertThrows<CancellationException> { collecting.await() }
+            assertThrows<IllegalStateException> {
+                stream(
+                    RecordingPort {
+                        flow {
+                            emit(CHUNK)
+                            error("a bug")
+                        }
+                    },
+                ).collect()
+            }
+
+            val estimate = summaries.first().usage
+            assertTrue(estimate.estimated)
+            assertEquals(
+                listOf(
+                    event(CallOutcome.CANCELLED, estimate, MODEL),
+                    event(CallOutcome.CRASHED, estimate, MODEL),
+                ),
+                metered.sink.events,
+            )
+        }
+
+    @Test
+    fun `a stream refused before its first chunk is no event, and one that timed out is one with no tokens`() =
+        runTest {
+            val refused = ProviderStreamEvent.Failed(ProviderFailure.UpstreamRateLimited(null))
+            stream(RecordingPort { flowOf(refused) }).collect()
+            assertTrue(metered.sink.events.isEmpty())
+
+            stream(RecordingPort { flowOf(ProviderStreamEvent.Failed(ProviderFailure.UpstreamTimeout)) }).collect()
+            assertEquals(event(CallOutcome.FAILED), metered.sink.only())
+        }
+
+    @Test
+    fun `an onEnd that throws does not lose the event`() =
+        runTest {
+            val port = RecordingPort { flowOf(CHUNK, ProviderStreamEvent.Completed) }
+
+            assertThrows<IllegalStateException> {
+                service(port).stream(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) { error("a bug") }.collect()
+            }
+
+            assertEquals(CallOutcome.ANSWERED, metered.sink.only().outcome)
+        }
+
+    @Test
+    fun `a span that fails to end loses neither the event nor onEnd`() =
+        runTest {
+            val broken =
+                object : RequestTrace {
+                    override fun begin(stage: Stage) = StageSpan { error("a bug in the trace") }
+                }
+            val port = RecordingPort { flowOf(CHUNK, ProviderStreamEvent.Completed) }
+            val ended = mutableListOf<StreamSummary>()
+
+            assertThrows<IllegalStateException> {
+                service(port).stream(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, broken) { ended += it }.collect()
+            }
+
+            assertEquals(CallOutcome.ANSWERED, metered.sink.only().outcome)
+            assertEquals(StreamOutcome.Completed, ended.single().outcome)
+        }
+
+    @Test
+    fun `a flow never collected is no event`() =
+        runTest {
+            val uncollected = stream(RecordingPort { flowOf(CHUNK, ProviderStreamEvent.Completed) })
+
+            assertNotNull(uncollected)
+            assertTrue(metered.sink.events.isEmpty())
         }
 
     private companion object {

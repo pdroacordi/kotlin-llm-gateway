@@ -1,6 +1,6 @@
 # Container overview
 
-Updated: 2026-12-28 (target design; FND-03 note; FND-02 local stack; GW-03 provider selection; GW-04 auth and Postgres; OBS-01 traces; COST-01 prices)
+Updated: 2026-12-28 (target design; FND-03 note; FND-02 local stack; GW-03 provider selection; GW-04 auth and Postgres; OBS-01 traces; COST-01 prices; COST-02 usage ledger)
 
 ```mermaid
 flowchart LR
@@ -13,9 +13,7 @@ flowchart LR
     ag --> agdb[("Postgres<br/>agents, runs, steps")]
     gw --> redis[("Redis<br/>limits, exact cache")]
     gw --> gwdb[("Postgres<br/>teams, keys, routes,<br/>prices, ledger")]
-    gw -->|"usage events"| bus[["Kafka-compatible broker<br/>(ADR-010)"]]
-    bus --> ledger["ledger writer"]
-    ledger --> gwdb
+    gw -->|"usage events, batched"| gwdb
     gw --> openai["OpenAI API"]
     gw --> anthropic["Anthropic API"]
     gw -.->|"dev and tests"| mock["mock-provider"]
@@ -30,8 +28,9 @@ flowchart LR
 - The agent runtime reaches models only through the gateway (ADR-011).
 - `gateway-app` reaches each provider through its own adapter and connection pool, chosen by `RoutingChatModelPort`. OpenAI is on by default, Anthropic off unless enabled (GW-03).
 - `mock-provider` (`:8090`) answers the OpenAI and Anthropic paths with scripted tool calls on both, and exposes `/__mock` for scenarios, counters and the request journal (FND-03, GW-03).
-- Built on the Postgres edge: `teams` and `team_keys` ([er-teams-and-keys](er-teams-and-keys.md), GW-04) and `model_prices` ([er-prices](er-prices.md), COST-01), over R2DBC with Flyway at startup. Routes and the ledger are later items. `gateway-app` needs Postgres to start, in `local` too.
+- Built on the Postgres edge: `teams` and `team_keys` ([er-teams-and-keys](er-teams-and-keys.md), GW-04) and `model_prices` ([er-prices](er-prices.md), COST-01) and `usage_ledger` ([er-usage-ledger](er-usage-ledger.md), COST-02), over R2DBC with Flyway at startup. Routes are a later item. `gateway-app` needs Postgres to start, in `local` too.
 - `/v1/*` and `/admin/v1` are authenticated by `AuthWebFilter`, with a team key and the admin key (GW-04). The modules are in [container-modules](container-modules.md).
 - Built on the OTLP edge: traces from `gateway-app`, over HTTP (OBS-01). Its metrics are OBS-02's. The agent runtime's edge is planned (AGT-08); a call that carries `traceparent` is a trace of its own with a link to the caller's span (ADR-023).
 - In development all infrastructure runs from `deploy/compose.yaml` on loopback ports (CLAUDE.md); the apps and the mock run on the host (FND-02).
-- The semantic-cache vector store (ADR-009) and the broker choice (ADR-010) are open; the diagram changes when CACHE-02 and COST-02 settle them.
+- Usage events go from a bounded queue in each `gateway-app` replica to the ledger, with no broker (ADR-010). Nothing uses the Redpanda service of the local stack; FND-08 asks whether to remove it.
+- The semantic-cache vector store (ADR-009) is open; the diagram changes when CACHE-02 settles it.

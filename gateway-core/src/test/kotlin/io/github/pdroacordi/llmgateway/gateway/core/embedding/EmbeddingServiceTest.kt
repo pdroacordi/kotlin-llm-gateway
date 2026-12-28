@@ -7,6 +7,15 @@ import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderId
 import io.github.pdroacordi.llmgateway.gateway.core.chat.TokenCount
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Usage
 import io.github.pdroacordi.llmgateway.gateway.core.chat.UsageEstimator
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallIndex
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallOperation
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallOutcome
+import io.github.pdroacordi.llmgateway.gateway.core.cost.MeteredCall
+import io.github.pdroacordi.llmgateway.gateway.core.cost.TestMeter
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UnpricedReason
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UsageEvent
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UsageEventId
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import io.github.pdroacordi.llmgateway.gateway.core.json.JsonValue
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
@@ -42,9 +51,29 @@ class EmbeddingServiceTest {
     }
 
     private val trace = RecordingTrace()
+    private val metered = TestMeter(DEPLOYMENT)
+
+    private fun event(
+        outcome: CallOutcome,
+        usage: Usage? = null,
+        responseModel: ModelName? = null,
+    ): UsageEvent =
+        UsageEvent(
+            MeteredCall(
+                UsageEventId(REQUEST_ID, CallIndex.FIRST),
+                TestKeys.TEAM_ID,
+                CallOperation.EMBEDDINGS,
+                DEPLOYMENT,
+            ),
+            outcome,
+            responseModel,
+            usage,
+            usage?.let(metered::costOf) ?: CallCost.Unpriced(UnpricedReason.USAGE_UNKNOWN),
+            TestMeter.ENDED_AT,
+        )
 
     private fun service(port: EmbeddingModelPort): EmbeddingService =
-        EmbeddingService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator())
+        EmbeddingService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator(), metered.meter)
 
     @Test
     fun `the resolved deployment, the input, the extras and the IDs reach the port`() =
@@ -72,7 +101,10 @@ class EmbeddingServiceTest {
 
             val outcome = service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
 
-            assertEquals(EmbeddingOutcome.Answered(DEPLOYMENT, LIST, PROVIDER_USAGE), outcome)
+            assertEquals(
+                EmbeddingOutcome.Answered(DEPLOYMENT, LIST, PROVIDER_USAGE, metered.costOf(PROVIDER_USAGE)),
+                outcome,
+            )
             assertEquals(Stage.Embeddings(DEPLOYMENT), trace.spans.single().stage)
             assertEquals(
                 StageResult(Ending.Passed, Generation(null, MODEL, emptyList(), PROVIDER_USAGE)),
@@ -123,6 +155,63 @@ class EmbeddingServiceTest {
 
             assertThrows<CancellationException> { call.await() }
             assertEquals(StageResult(Ending.Cancelled), trace.onlyResult())
+        }
+
+    @Test
+    fun `an answer is one event, with the cost the caller gets`() =
+        runTest {
+            val outcome =
+                service(RecordingPort { EmbeddingResult.Embedded(LIST, PROVIDER_USAGE) })
+                    .embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) as EmbeddingOutcome.Answered
+
+            assertEquals(event(CallOutcome.ANSWERED, PROVIDER_USAGE, MODEL), metered.sink.only())
+            assertEquals(metered.sink.only().cost, outcome.cost)
+        }
+
+    @Test
+    fun `a call with an unknown end is one event with no tokens`() =
+        runTest {
+            service(RecordingPort { EmbeddingResult.Failed(ProviderFailure.UpstreamError) })
+                .embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+
+            assertEquals(event(CallOutcome.FAILED), metered.sink.only())
+        }
+
+    @Test
+    fun `a refused call and a busy gateway are no event`() =
+        runTest {
+            service(RecordingPort { EmbeddingResult.Failed(ProviderFailure.UpstreamAuthFailed) })
+                .embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+            service(RecordingPort { EmbeddingResult.Busy }).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+
+            assertTrue(metered.sink.events.isEmpty()) { metered.sink.events.toString() }
+        }
+
+    @Test
+    fun `a reply lost to a shutdown is one event with no tokens, and the caller sees Busy`() =
+        runTest {
+            val port = RecordingPort { EmbeddingResult.Abandoned }
+
+            assertEquals(EmbeddingOutcome.Busy, service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace))
+
+            assertEquals(event(CallOutcome.FAILED), metered.sink.only())
+            assertEquals(StageResult(Ending.Failed(503, "gateway_overloaded")), trace.onlyResult())
+        }
+
+    @Test
+    fun `a cancelled call and a bug in the port are one event each`() =
+        runTest {
+            val call =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    service(RecordingPort { awaitCancellation() }).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+                }
+            call.cancel()
+            assertThrows<CancellationException> { call.await() }
+            assertThrows<IllegalStateException> {
+                service(RecordingPort { error("a bug") }).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+            }
+
+            assertEquals(listOf(event(CallOutcome.CANCELLED), event(CallOutcome.CRASHED)), metered.sink.events)
         }
 
     private companion object {

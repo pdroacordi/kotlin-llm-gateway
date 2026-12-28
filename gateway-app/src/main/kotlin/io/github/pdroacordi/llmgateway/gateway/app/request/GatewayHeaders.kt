@@ -14,6 +14,9 @@ object GatewayHeaders {
     /** Extension: `true` when the provider omitted usage and the gateway estimated it (ADR-GW-01-011). */
     const val USAGE_ESTIMATED = "x-gateway-usage-estimated"
 
+    /** Extension: USD, exact, for a non-stream 200. Absent when no cost is known, which never means free. */
+    const val COST_USD = "x-gateway-cost-usd"
+
     /** nginx honours it per response: one header removes the commonest cause of a buffered stream. */
     const val ACCEL_BUFFERING = "x-accel-buffering"
 

@@ -3,6 +3,7 @@ package io.github.pdroacordi.llmgateway.gateway.app.embedding
 import io.github.pdroacordi.llmgateway.gateway.app.config.OpenAiProperties
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ModelResolver
 import io.github.pdroacordi.llmgateway.gateway.core.chat.UsageEstimator
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallMeter
 import io.github.pdroacordi.llmgateway.gateway.core.embedding.EmbeddingCpuPort
 import io.github.pdroacordi.llmgateway.gateway.core.embedding.EmbeddingModelPort
 import io.github.pdroacordi.llmgateway.gateway.core.embedding.EmbeddingReplyBudget
@@ -23,7 +24,8 @@ class EmbeddingConfiguration {
         resolver: ModelResolver,
         port: EmbeddingModelPort,
         estimator: UsageEstimator,
-    ): EmbeddingService = EmbeddingService(resolver, port, estimator)
+        meter: CallMeter,
+    ): EmbeddingService = EmbeddingService(resolver, port, estimator, meter)
 
     @Bean
     fun embeddingAdmission(properties: OpenAiProperties): EmbeddingAdmission {

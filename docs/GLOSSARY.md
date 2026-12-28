@@ -11,6 +11,7 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Budget | A spend limit for a team over a period. Soft: alert. Hard: reject or downgrade (RTE-04). | `Budget` |
 | Cache hit (exact) | A response served because a normalized request with the same key was stored before. | `CacheOutcome.EXACT_HIT` |
 | Cache hit (semantic) | A response served because a stored request is similar enough (above the threshold) in embedding space. | `CacheOutcome.SEMANTIC_HIT` |
+| Call index | Which provider call of a request, from 0. With the request ID it is the key of a usage event, so a retry or a repair call has a row of its own. | `CallIndex`, `UsageEventId` |
 | Chat call | One provider call with its request ID, team, deployment and request. | `ChatCall` |
 | Chat chunk | One streamed delta, translated from the provider's event. | `ChatChunk` |
 | Circuit breaker | Per-deployment switch that stops sending traffic after repeated failures and probes before closing again. | `DeploymentHealth` |
@@ -22,7 +23,7 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Embedding call | One provider call for embeddings with its request ID, team, deployment and input. | `EmbeddingCall` |
 | Embedding input | One of the four forms of `input`: a string, strings, token IDs, lists of token IDs. | `EmbeddingInput` |
 | Error envelope | The OpenAI error body every gateway error uses: `{"error":{"message","type","param","code"}}`. Expected failures are `GatewayError` variants; one table maps each to status, `type` and `code`. | `GatewayError`, `ErrorReply` |
-| Extension member | `llmgw`: the one member the gateway adds to OpenAI's shape, on messages, deltas and stream chunks. Never forwarded to a provider except as a translation of what it holds. | `ChatExtensions.MEMBER` |
+| Extension member | `llmgw`: the one member the gateway adds to OpenAI's shape, on messages, deltas and stream chunks. On a stream's usage chunk it holds `usage_estimated` and `cost_usd`, which are only ever the gateway's. Never forwarded to a provider except as a translation of what it holds. | `ChatExtensions.MEMBER` |
 | Extras | Members the gateway does not model, carried verbatim beside the typed fields at each level of a request or completion. | `extras`, `JsonValue` |
 | Fail-open / fail-closed | What a stage does when its own dependency fails: let the request through, or reject it. Declared per rule. | `FailureMode` |
 | Fallback chain | Ordered deployments tried for one request, only before the first byte reaches the client (before `Started`). | `FallbackChain` |
@@ -30,14 +31,14 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | In-flight budget | The process-wide bytes a call reserves for twice its body and its priced reply, held to the end of the response write; a call it cannot hold gets 503 `gateway_overloaded`. | `EmbeddingReplyBudget`, `EmbeddingAdmission` |
 | Key digest | The HMAC-SHA-256 of a team key, 32 bytes: the only form stored, and the lookup key of the store and its cache. Never in a response or a log. | `KeyDigest`, `KeyHasher` |
 | Key hint | The first 10 characters of a team key, `llmgw_` and 4 secret ones, shown in lists so a person can tell keys apart. | `TeamKey.hint`, `key_hint` |
-| Ledger | Append-only record of the cost of every call, written from usage events. | `LedgerEntry` |
+| Ledger | The append-only table `usage_ledger`: one row per provider call that was billed or may have been, with its tokens and its cost or the reason it has none. A row is a stored usage event. | `UsageEvent`, `UsageLedgerPort` |
 | Local stack | The seven development services in `deploy/compose.yaml` (Postgres, Redis, Redpanda, OTel collector, Jaeger, Prometheus, Grafana) on loopback ports from `LLMGW_*_PORT`; project `llmgw` unless `COMPOSE_PROJECT_NAME` says otherwise. | `deploy/compose.yaml` |
 | Member policy | The rule an adapter holds, as data, for each member of the OpenAI request when its provider has another shape: translate, forward, ignore, ignore a default value, or reject. An unlisted member is rejected. | `AnthropicMemberPolicy`, `MemberRule` |
 | Mock provider | The deterministic provider fake on port 8090 that every test and smoke run calls instead of a real provider; OpenAI and Anthropic shapes, scenarios and a request journal under `/__mock`. | `MockProviderApplication` |
 | Model alias | The model name a client sends (`chat-default`), resolved by the team's route table. | `ModelAlias` |
 | Model prefix | A configured model-name prefix that sends a model to a provider until RTE-01 replaces it (`claude-`, `mock-claude`). | `ModelPrefix`, `PrefixModelResolver` |
 | Model resolver | Maps the model a client sent to a deployment: by model prefix, else the default provider, until RTE-01. | `ModelResolver` |
-| Overloaded | The gateway refused work it could not take: budget full, lane full at the parse or closed, the pool's pending queue full. No provider failed, so it is no `ProviderFailure`. | `GatewayError.Overloaded`, `EmbeddingResult.Busy` |
+| Overloaded | The gateway refused work it could not take: budget full, lane full at the parse or closed, the pool's pending queue full. No provider failed, so it is no `ProviderFailure`. `Abandoned` is the case where the request was sent and a shutdown dropped the reply, so the provider may bill it. | `GatewayError.Overloaded`, `EmbeddingResult.Busy`, `EmbeddingResult.Abandoned` |
 | Pico-USD | 10^-12 USD, the integer unit of rates per token and of costs. A rate in pico-USD per token equals micro-USD per million tokens. | `RatePerToken.picoUsd`, `Cost.picoUsd` |
 | Piece | One unit of a mock provider stream, the one `perTokenMs` and `afterPieces` count: one or more frames, each flushed alone. | `Piece` |
 | Plan part | One part of the mock provider's planned reply, rendered per provider: thinking, text or a tool call. | `PlanPart`, `CompletionPlan` |
@@ -82,5 +83,6 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | TTFT | Time to first token: from the start of the stream's handling, after the body is read, to the first streamed chunk of any kind. Not time to first chunk. | `ttftMs` in the end-of-stream line, until OBS-02's `ttft` metric |
 | Unpriced call | A call the catalog cannot price correctly, with the reason. Not a cost of 0, which only an explicit rate of 0 gives. | `CallCost.Unpriced`, `UnpricedReason` |
 | Usage | Provider-reported token counts (input, output, cached input), or an estimate flagged as such; `estimated` when the provider omitted it. What else a price depends on (cache writes, audio, tier) is in `billing`. | `Usage`, `BillingDetail` |
-| Usage event | The message emitted once per call with team, model, usage and cost, keyed by request ID. | `UsageEvent` |
+| Usage event | What one provider call used and cost, with its team, model and outcome, recorded once when the call ends and keyed by request ID and call index. | `UsageEvent`, `UsageSink` |
+| Usage-unknown call | A provider call that may have been billed and whose usage nobody reported: cancelled, crashed, timed out or broken with nothing received. Its row has no tokens and no cost. | `UnpricedReason.USAGE_UNKNOWN`, `usage_unknown` |
 | Workflow | A declared orchestration of agents: sequential, parallel fan-out and fan-in, or supervisor. | `Workflow` |

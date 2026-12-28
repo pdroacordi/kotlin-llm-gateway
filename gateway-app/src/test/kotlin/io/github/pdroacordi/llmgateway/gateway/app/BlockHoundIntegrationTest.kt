@@ -4,6 +4,7 @@ import io.github.pdroacordi.llmgateway.gateway.app.chat.FakeChatModelPort
 import io.github.pdroacordi.llmgateway.gateway.app.embedding.FakeEmbeddingModelPort
 import io.github.pdroacordi.llmgateway.gateway.app.request.GatewayHeaders
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderStreamEvent
+import io.github.pdroacordi.llmgateway.gateway.core.cost.InMemoryUsageLedger
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestIdGenerator
 import io.github.pdroacordi.llmgateway.gateway.core.team.KeyHasher
 import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys
@@ -58,6 +59,7 @@ class BlockHoundIntegrationTest(
     @Autowired private val clock: ThreadRecordingClock,
     @Autowired private val provider: FakeChatModelPort,
     @Autowired private val hasher: KeyHasher,
+    @Autowired private val ledger: InMemoryUsageLedger,
 ) {
     private val client =
         WebClient
@@ -96,6 +98,18 @@ class BlockHoundIntegrationTest(
     @BeforeEach
     fun markLog(output: CapturedOutput) {
         mark = output.length
+    }
+
+    @BeforeEach
+    fun emptyLedger() {
+        ledger.clear()
+    }
+
+    /** One row per request, all of them answered. */
+    private fun awaitRows() {
+        await().atMost(Duration.ofSeconds(10)).until { ledger.rows().size >= REQUESTS }
+        assertEquals(REQUESTS, ledger.rows().size)
+        assertEquals(setOf("answered"), ledger.rows().map { it.outcome }.toSet())
     }
 
     private fun ownLog(output: CapturedOutput): String = output.all.substring(mark)
@@ -162,6 +176,7 @@ class BlockHoundIntegrationTest(
 
         assertEquals(REQUESTS, statuses.size)
         assertEquals(setOf(200), statuses.toSet())
+        awaitRows()
     }
 
     @Test
@@ -177,6 +192,7 @@ class BlockHoundIntegrationTest(
 
         assertEquals(REQUESTS, statuses.size)
         assertEquals(setOf(200), statuses.toSet())
+        awaitRows()
     }
 
     @Test
@@ -208,6 +224,7 @@ class BlockHoundIntegrationTest(
 
         assertEquals(REQUESTS, bodies.size)
         assertTrue(bodies.all { "[DONE]" in it.joinToString("") }) { bodies.first().toString() }
+        awaitRows()
     }
 
     @Test

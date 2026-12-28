@@ -48,6 +48,7 @@ object ErrorCodes {
     const val INVALID_API_KEY = "invalid_api_key"
     const val TEAM_STORE_UNAVAILABLE = "team_store_unavailable"
     const val PRICE_STORE_UNAVAILABLE = "price_store_unavailable"
+    const val USAGE_LEDGER_UNAVAILABLE = "usage_ledger_unavailable"
     const val TEAM_NOT_FOUND = "team_not_found"
     const val KEY_NOT_FOUND = "key_not_found"
     const val TEAM_NAME_TAKEN = "team_name_taken"
@@ -134,6 +135,12 @@ private val PRICE_STORE_UNAVAILABLE =
         "The gateway cannot reach its price store.",
         ErrorCodes.PRICE_STORE_UNAVAILABLE,
     )
+private val USAGE_LEDGER_UNAVAILABLE =
+    ServerFailureRow(
+        HttpStatuses.SERVICE_UNAVAILABLE,
+        "The gateway cannot reach its usage ledger.",
+        ErrorCodes.USAGE_LEDGER_UNAVAILABLE,
+    )
 private val OVERLOADED =
     ServerFailureRow(
         HttpStatuses.SERVICE_UNAVAILABLE,
@@ -148,8 +155,8 @@ private val UNREADABLE =
     )
 
 /**
- * The section 4 tables of FND-04, GW-01, GW-04, GW-05 and COST-01. Exhaustive, so a new variant does not compile
- * without its row.
+ * The section 4 tables of FND-04, GW-01, GW-04, GW-05, COST-01 and COST-02. Exhaustive, so a new variant does not
+ * compile without its row.
  */
 fun GatewayError.toReply(requestId: RequestId): ErrorReply =
     when (this) {
@@ -214,13 +221,19 @@ fun GatewayError.toReply(requestId: RequestId): ErrorReply =
             teamStoreReply(this, requestId)
         }
 
-        PriceStoreUnavailable -> {
-            PRICE_STORE_UNAVAILABLE.reply(requestId)
+        is CostStoreFailure -> {
+            costStoreRow(this).reply(requestId)
         }
 
         is ProviderFailure -> {
             providerReply(this, requestId)
         }
+    }
+
+private fun costStoreRow(failure: CostStoreFailure): ServerFailureRow =
+    when (failure) {
+        PriceStoreUnavailable -> PRICE_STORE_UNAVAILABLE
+        UsageLedgerUnavailable -> USAGE_LEDGER_UNAVAILABLE
     }
 
 private fun providerReply(

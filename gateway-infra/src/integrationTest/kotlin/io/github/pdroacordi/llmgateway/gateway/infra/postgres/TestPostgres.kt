@@ -63,6 +63,28 @@ internal object TestPostgres {
         block: (Connection) -> T,
     ): T = DriverManager.getConnection(database.jdbcUrl, database.username, database.password).use(block)
 
+    /** Runs [block] while every insert into [table] fails with [sqlState]. */
+    suspend fun <T> raising(
+        database: PostgresDatabase,
+        table: String,
+        sqlState: String,
+        block: suspend () -> T,
+    ): T {
+        execute(
+            database,
+            """
+            CREATE FUNCTION fail_insert() RETURNS trigger LANGUAGE plpgsql AS
+                ${'$'}${'$'} BEGIN RAISE EXCEPTION 'canary' USING ERRCODE = '$sqlState'; END ${'$'}${'$'};
+            CREATE TRIGGER fail_insert BEFORE INSERT ON $table FOR EACH ROW EXECUTE FUNCTION fail_insert();
+            """.trimIndent(),
+        )
+        return try {
+            block()
+        } finally {
+            execute(database, "DROP FUNCTION fail_insert() CASCADE")
+        }
+    }
+
     fun execute(
         database: PostgresDatabase,
         sql: String,

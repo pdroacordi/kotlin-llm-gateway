@@ -2,6 +2,7 @@ package io.github.pdroacordi.llmgateway.gateway.infra.postgres
 
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
 import io.github.pdroacordi.llmgateway.gateway.core.team.StoreResult
+import io.github.pdroacordi.llmgateway.gateway.core.team.Team
 import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys
 import io.github.pdroacordi.llmgateway.testsupport.PostgresDatabase
 import io.github.pdroacordi.llmgateway.testsupport.SharedPostgres
@@ -103,6 +104,23 @@ class PostgresTeamStoreFailureIntegrationTest {
                 Mono.from(held.close()).block(Duration.ofSeconds(5))
                 pool.dispose()
             }
+        }
+
+    @Test
+    @Order(2)
+    fun `a deadlock on an insert gives Unavailable, stores nothing, and the retry works`() =
+        runBlocking {
+            val deadlocked = SharedPostgres.database("team_deadlock").also { TestPostgres.migrate(it) }
+            val pool = TestPostgres.pool(deadlocked)
+            val store = PostgresTeamStore(pool, 5.seconds)
+
+            val team = Team(TestKeys.TEAM_ID, TestKeys.name("deadlocked"), TestKeys.CREATED_AT)
+
+            val refused = TestPostgres.raising(deadlocked, "teams", "40P01") { store.createTeam(team) }
+
+            assertEquals(unavailable, refused)
+            assertEquals(StoreResult.Ok(team), store.createTeam(team))
+            pool.dispose()
         }
 
     @Test

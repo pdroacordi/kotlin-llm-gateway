@@ -11,6 +11,7 @@ internal fun replicaArguments(
         "--server.port=0",
         "--llmgw.test.team-store=postgres",
         "--llmgw.test.price-store=postgres",
+        "--llmgw.test.usage-ledger=postgres",
         "--spring.flyway.enabled=true",
         "--spring.flyway.url=${database.jdbcUrl}",
         "--spring.flyway.user=${database.username}",

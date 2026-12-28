@@ -80,6 +80,22 @@ class PostgresPriceStoreFailureIntegrationTest {
         }
 
     @Test
+    fun `a deadlock on an insert gives Unavailable, stores nothing, and the retry works`() =
+        runBlocking {
+            val deadlocked = SharedPostgres.database("price_deadlock").also { TestPostgres.migrate(it) }
+            val pool = TestPostgres.pool(deadlocked)
+            val store = PostgresPriceStore(pool, 5.seconds)
+
+            val refused =
+                TestPostgres.raising(deadlocked, "model_prices", "40P01") { store.add(TestPrices.price(1)) }
+
+            assertEquals(StoreResult.Failed(PriceStoreUnavailable), refused)
+            assertEquals(StoreResult.Ok(emptyList<ModelPrice>()), store.loadAll())
+            assertTrue(store.add(TestPrices.price(1)) is StoreResult.Ok)
+            pool.dispose()
+        }
+
+    @Test
     fun `a bad statement is an exception, not Unavailable`() =
         runBlocking {
             val pool = TestPostgres.pool(SharedPostgres.database("no_price_table"))

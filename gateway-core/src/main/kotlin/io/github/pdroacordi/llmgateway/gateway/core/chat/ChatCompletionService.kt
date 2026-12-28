@@ -1,5 +1,11 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallIndex
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallMeter
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallOperation
+import io.github.pdroacordi.llmgateway.gateway.core.cost.MeteredCall
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UsageEventId
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamId
@@ -21,6 +27,7 @@ sealed interface ChatOutcome {
         val deployment: Deployment,
         val completion: ChatCompletion,
         val usage: Usage,
+        val cost: CallCost,
     ) : ChatOutcome
 
     data class Rejected(
@@ -30,13 +37,14 @@ sealed interface ChatOutcome {
 
 /**
  * One chat call end to end: resolve, call the port, fill in usage. RTE-02 adds retries and fallback here, inside the
- * model-call span. [time] measures a stream's time to first chunk.
+ * model-call span, each attempt with its own `CallIndex`. [time] measures a stream's time to first chunk.
  */
 class ChatCompletionService(
     private val resolver: ModelResolver,
     private val port: ChatModelPort,
     private val estimator: UsageEstimator,
     private val time: TimeSource,
+    private val meter: CallMeter,
 ) {
     suspend fun complete(
         requestId: RequestId,
@@ -45,15 +53,21 @@ class ChatCompletionService(
         trace: RequestTrace,
     ): ChatOutcome {
         val deployment = resolver.resolve(request.model)
+        val metered = meteredCall(requestId, team, deployment)
         return trace.stage(Stage.Chat(deployment, stream = false), ::stageResult) {
-            when (val result = port.complete(ChatCall(requestId, team, deployment, request))) {
-                is ProviderResult.Completed -> {
-                    val usage = result.usage ?: estimator.estimate(request, result.completion)
-                    ChatOutcome.Answered(deployment, result.completion, usage)
-                }
+            // Inside the stage: a span that fails to end must not record the call a second time.
+            meter.metering(metered) {
+                when (val result = port.complete(ChatCall(requestId, team, deployment, request))) {
+                    is ProviderResult.Completed -> {
+                        val usage = result.usage ?: estimator.estimate(request, result.completion)
+                        val cost = meter.answered(metered, usage, result.completion.model)
+                        ChatOutcome.Answered(deployment, result.completion, usage, cost)
+                    }
 
-                is ProviderResult.Failed -> {
-                    ChatOutcome.Rejected(result.failure)
+                    is ProviderResult.Failed -> {
+                        meter.failed(metered, result.failure)
+                        ChatOutcome.Rejected(result.failure)
+                    }
                 }
             }
         }
@@ -69,8 +83,9 @@ class ChatCompletionService(
     ): Flow<ChatStreamEvent> =
         flow {
             val deployment = resolver.resolve(request.model)
+            val metered = meteredCall(requestId, team, deployment)
             val span = trace.begin(Stage.Chat(deployment, stream = true))
-            val tally = StreamTally(request, deployment, estimator, time)
+            val tally = StreamTally(request, deployment, estimator, time) { meter.price(metered, it) }
             try {
                 port.stream(ChatCall(requestId, team, deployment, request)).collect { event ->
                     tally.on(event).forEach { emit(it) }
@@ -80,12 +95,22 @@ class ChatCompletionService(
             } finally {
                 // Recorded, never caught: a cancellation propagates unchanged.
                 val summary = tally.summary(cancelled = !currentCoroutineContext().isActive)
-                // Before onEnd, so one that throws cannot lose the span.
-                span.end(stageResult(summary))
-                onEnd(summary)
+                // The event first: the span's end and onEnd may throw, and neither may cost the other two.
+                meter.streamed(metered, summary)
+                try {
+                    span.end(stageResult(summary))
+                } finally {
+                    onEnd(summary)
+                }
             }
         }
 }
+
+private fun meteredCall(
+    requestId: RequestId,
+    team: TeamId,
+    deployment: Deployment,
+): MeteredCall = MeteredCall(UsageEventId(requestId, CallIndex.FIRST), team, CallOperation.CHAT, deployment)
 
 private fun stageResult(outcome: ChatOutcome): StageResult =
     when (outcome) {

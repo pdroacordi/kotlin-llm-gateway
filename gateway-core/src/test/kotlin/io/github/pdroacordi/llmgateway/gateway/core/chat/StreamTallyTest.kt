@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cost.TestMeter
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import io.github.pdroacordi.llmgateway.gateway.core.json.JsonValue
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -16,7 +17,8 @@ class StreamTallyTest {
 
     private val time = TestTimeSource()
 
-    private fun tally(request: ChatRequest = ASKING): StreamTally = StreamTally(request, DEPLOYMENT, estimator, time)
+    private fun tally(request: ChatRequest = ASKING): StreamTally =
+        StreamTally(request, DEPLOYMENT, estimator, time, COSTS)
 
     private fun content(
         text: String?,
@@ -153,7 +155,10 @@ class StreamTallyTest {
         val expected = estimator.estimate(ASKING, listOf(12L))
         assertEquals(
             listOf(
-                ChatStreamEvent.Chunk(ChatChunk("chatcmpl-last", CREATED, MODEL, emptyList(), expected)),
+                ChatStreamEvent.Chunk(
+                    ChatChunk("chatcmpl-last", CREATED, MODEL, emptyList(), expected),
+                    COSTS(expected),
+                ),
                 ChatStreamEvent.Completed(expected),
             ),
             events,
@@ -193,7 +198,7 @@ class StreamTallyTest {
         tally.on(content("a"))
         val usage = usageChunk()
 
-        assertEquals(listOf(ChatStreamEvent.Chunk(usage.chunk)), tally.on(usage))
+        assertEquals(listOf(ChatStreamEvent.Chunk(usage.chunk, COSTS(PROVIDER_USAGE))), tally.on(usage))
     }
 
     @Test
@@ -508,6 +513,24 @@ class StreamTallyTest {
         (events + tally.summary(cancelled = false)).forEach { assertFalse(CANARY in it.toString()) { it.toString() } }
     }
 
+    @Test
+    fun `each chunk with usage has the cost of that usage, and no other chunk has one`() {
+        val more = PROVIDER_USAGE.copy(outputTokens = TokenCount(3))
+
+        val events =
+            tally().feed(
+                content("a"),
+                content("b", usage = PROVIDER_USAGE),
+                usageChunk(more),
+                ProviderStreamEvent.Completed,
+            )
+
+        assertEquals(
+            listOf(null, COSTS(PROVIDER_USAGE), COSTS(more)),
+            events.filterIsInstance<ChatStreamEvent.Chunk>().map { it.cost },
+        )
+    }
+
     private companion object {
         const val CREATED = 1793750400L
         const val CANARY = "canary-completion"
@@ -518,5 +541,6 @@ class StreamTallyTest {
         val ASKING = REQUEST.copy(streamOptions = StreamOptions(includeUsage = true))
         val SILENT = REQUEST.copy(streamOptions = StreamOptions(includeUsage = false))
         val PROVIDER_USAGE = Usage(TokenCount(14), TokenCount(2))
+        val COSTS = TestMeter(DEPLOYMENT)::costOf
     }
 }

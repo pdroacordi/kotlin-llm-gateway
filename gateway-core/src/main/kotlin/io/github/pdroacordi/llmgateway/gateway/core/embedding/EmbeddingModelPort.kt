@@ -31,8 +31,14 @@ sealed interface EmbeddingResult {
         val failure: ProviderFailure,
     ) : EmbeddingResult
 
-    /** The gateway could not take the work: its pool's queue is full, or it is shutting down. No provider failed. */
+    /**
+     * The gateway could not take the work: its pool's queue is full, or it is shutting down. Nothing was sent, and no
+     * provider failed.
+     */
     data object Busy : EmbeddingResult
+
+    /** The gateway shut down after it sent the request and lost the reply. The provider may bill; it did not fail. */
+    data object Abandoned : EmbeddingResult
 }
 
 /** One port per capability (ADR-GW-05-001). */

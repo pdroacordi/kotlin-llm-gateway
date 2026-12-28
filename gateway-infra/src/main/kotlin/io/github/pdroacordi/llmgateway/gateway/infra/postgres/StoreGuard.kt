@@ -3,6 +3,7 @@ package io.github.pdroacordi.llmgateway.gateway.infra.postgres
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.team.StoreResult
 import io.r2dbc.spi.R2dbcException
+import io.r2dbc.spi.R2dbcTransientException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.reactor.awaitSingleOrNull
@@ -11,13 +12,15 @@ import org.slf4j.Logger
 import org.springframework.dao.DataAccessException
 import org.springframework.dao.NonTransientDataAccessResourceException
 import org.springframework.dao.TransientDataAccessException
+import org.springframework.r2dbc.UncategorizedR2dbcException
 import reactor.core.publisher.Mono
 import kotlin.time.Duration
 import kotlin.time.toJavaDuration
 
 /**
- * Runs one store operation under [timeout], which covers acquire and query together. Only an outage becomes
- * [unavailable]: grammar and mapping errors are bugs, and stay exceptions (GW-04 section 5).
+ * Runs one store operation under [timeout], which covers acquire and query together. Only an outage, or
+ * a rollback Postgres asks to try again, becomes [unavailable]: grammar and mapping errors are bugs, and stay
+ * exceptions (GW-04 section 5).
  */
 internal class StoreGuard(
     private val store: String,
@@ -36,6 +39,11 @@ internal class StoreGuard(
         } catch (failure: TransientDataAccessException) {
             failed(failure.causeName, failure.sqlState)
         } catch (failure: NonTransientDataAccessResourceException) {
+            failed(failure.causeName, failure.sqlState)
+        } catch (failure: UncategorizedR2dbcException) {
+            // Spring has no type for the driver's plain transient exception, which a deadlock is
+            // (docs/knowledge/bugs/postgres-deadlock-drops-a-lone-usage-event.md).
+            if (failure.driverFailure !is R2dbcTransientException) throw failure
             failed(failure.causeName, failure.sqlState)
         }
 

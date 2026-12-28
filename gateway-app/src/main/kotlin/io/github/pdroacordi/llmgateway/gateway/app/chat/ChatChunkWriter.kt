@@ -1,7 +1,7 @@
 package io.github.pdroacordi.llmgateway.gateway.app.chat
 
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatChunk
-import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatExtensions
+import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatStreamEvent
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChunkChoice
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
@@ -12,10 +12,11 @@ object ChatChunkWriter {
 
     /** With [includeUsage], every chunk has `usage`, `null` but on the one that reports it; otherwise none has it. */
     fun write(
-        chunk: ChatChunk,
+        event: ChatStreamEvent.Chunk,
         includeUsage: Boolean,
         nodes: JsonNodeFactory,
     ): ObjectNode {
+        val chunk = event.chunk
         val body = nodes.objectNode()
         body.put("id", chunk.id)
         body.put("object", OBJECT)
@@ -29,11 +30,10 @@ object ChatChunkWriter {
                 chunk.usage?.let { ChatResponseWriter.usage(it, nodes) } ?: nodes.nullNode(),
             )
         }
-        body.withExtras(chunk.extras, nodes)
-        if (includeUsage && chunk.usage?.estimated == true) {
-            body.putObject(ChatExtensions.MEMBER).put(ChatExtensions.USAGE_ESTIMATED_MEMBER, true)
-        }
+        val usage = chunk.usage.takeIf { includeUsage }
         return body
+            .withExtras(chunk.extras, nodes)
+            .withGatewayMember(usage?.estimated == true, usage?.let { event.cost?.usd })
     }
 
     // A null content or finish_reason sits in extras, so a member the provider left out stays out.

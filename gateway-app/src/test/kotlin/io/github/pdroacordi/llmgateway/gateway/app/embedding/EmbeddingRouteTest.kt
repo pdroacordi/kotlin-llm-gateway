@@ -1,6 +1,9 @@
 package io.github.pdroacordi.llmgateway.gateway.app.embedding
 
 import io.github.pdroacordi.llmgateway.gateway.app.config.OpenAiProperties
+import io.github.pdroacordi.llmgateway.gateway.app.price
+import io.github.pdroacordi.llmgateway.gateway.core.cost.PriceBook
+import io.github.pdroacordi.llmgateway.gateway.core.cost.PriceStorePort
 import io.github.pdroacordi.llmgateway.gateway.core.embedding.EmbeddingInput
 import io.github.pdroacordi.llmgateway.gateway.core.embedding.EmbeddingResult
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
@@ -43,6 +46,8 @@ class EmbeddingRouteTest(
     @Autowired private val unauthenticated: WebTestClient,
     @Autowired private val provider: FakeEmbeddingModelPort,
     @Autowired private val properties: OpenAiProperties,
+    @Autowired private val prices: PriceStorePort,
+    @Autowired private val book: PriceBook,
 ) {
     private val client = unauthenticated.mutate().defaultHeader("Authorization", TestKeys.BEARER).build()
 
@@ -81,6 +86,25 @@ class EmbeddingRouteTest(
         assertEquals(4, embeddings.cpuThreads)
         assertEquals(256, embeddings.cpuQueueSize)
         assertEquals(Duration.ofSeconds(5), embeddings.busyRetryAfter)
+    }
+
+    private fun costHeader(model: String): String? =
+        post(MINIMAL.replace("mock-embedding", model))
+            .returnResult(ByteArray::class.java)
+            .responseHeaders
+            .getFirst("x-gateway-cost-usd")
+
+    @Test
+    fun `a priced reply has its cost, a free one has 0, and no price or an error has no header`() {
+        book.price(prices, "mock-priced")
+        book.price(prices, "mock-free", input = "0", output = "0")
+
+        // 2 tokens at 3 USD per million.
+        assertEquals("0.000006", costHeader("mock-priced"))
+        assertEquals("0", costHeader("mock-free"))
+        assertNull(costHeader("mock-unpriced"))
+        provider.answer = { EmbeddingResult.Failed(ProviderFailure.UpstreamTimeout) }
+        assertNull(costHeader("mock-priced"))
     }
 
     @Test

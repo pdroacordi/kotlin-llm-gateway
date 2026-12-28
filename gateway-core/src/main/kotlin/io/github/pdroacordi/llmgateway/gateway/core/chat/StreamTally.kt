@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -14,6 +15,7 @@ class StreamTally(
     private val deployment: Deployment,
     private val estimator: UsageEstimator,
     time: TimeSource,
+    private val price: (Usage) -> CallCost,
 ) {
     private val calledAt = time.markNow()
     private val askedForUsage = request.streamOptions?.includeUsage == true
@@ -86,7 +88,7 @@ class StreamTally(
     private fun forward(chunk: ChatChunk): ChatStreamEvent {
         last = chunk
         chunks++
-        return ChatStreamEvent.Chunk(chunk)
+        return ChatStreamEvent.Chunk(chunk, chunk.usage?.let(price))
     }
 
     private fun completed(): List<ChatStreamEvent> {

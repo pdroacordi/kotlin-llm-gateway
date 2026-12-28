@@ -169,7 +169,7 @@ set -- $timing
 if [ "$1" = 200 ] && grep -q '^data: \[DONE\]' "$BODY"; then pass "stream ends in [DONE]"; else fail "stream ends in [DONE]" "status $1, error $(member code)"; fi
 case "$(header content-type)" in text/event-stream*) pass "stream content type" ;; *) fail "stream content type" "$(header content-type)" ;; esac
 if grep -q '"usage":{"prompt_tokens"' "$BODY"; then pass "stream usage chunk"; else fail "stream usage chunk" "absent"; fi
-if lacks '"llmgw"' "$BODY"; then pass "stream usage is the provider's"; else fail "stream usage is the provider's" "flagged as estimated, or no body"; fi
+if lacks '"usage_estimated"' "$BODY"; then pass "stream usage is the provider's"; else fail "stream usage is the provider's" "flagged as estimated, or no body"; fi
 info "stream first byte, total" "$2 s, $3 s"
 info "stream events" "$(grep -c '^data: ' "$BODY")"
 

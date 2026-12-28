@@ -211,8 +211,8 @@ To be taken in CACHE-02 with the `semantic-cache` eval (CACHE-03): latency, reca
 <a id="adr-010"></a>
 ## ADR-010: Transport of usage events
 
-- **Status:** Proposed (settled by COST-02)
-- **Date:** 2026-11-03
+- **Status:** Accepted
+- **Date:** 2026-11-03, settled 2026-12-28 by COST-02
 
 ### Options
 - **A)** A Kafka-compatible broker (Redpanda in dev), consumed by an idempotent ledger writer.
@@ -220,8 +220,17 @@ To be taken in CACHE-02 with the `semantic-cache` eval (CACHE-03): latency, reca
 - **C)** A direct write to the ledger on the request path.
 
 ### Decision
-To be taken in COST-02. Constraint either way: the request path never waits on the ledger, and an event is applied once even if delivered twice.
+None of the three as written. **D)** A bounded in-memory queue in each replica, and one writer that inserts batches straight into the Postgres ledger. Comparison and reasoning in [COST-02](specs/COST-02-usage-ledger.md), ADR-COST-02-001.
 
+- **Constraint kept:** the request path only puts an event in the queue. An event is applied once even if written twice, by the key of [ADR-025](#adr-025).
+- **Why not A:** a broker's advantage is to outlast a Postgres outage, and the gateway does not: auth fails closed, so about 30 s into a full outage (`llmgw.auth.cache.ttl`) there are no new calls to record. The queue holds that much. No roadmap item reads the events from anywhere but the ledger.
+- **Why not B:** an outbox makes an event atomic with a business row, and a provider call has none. Its insert costs what the ledger's insert costs, in the same database.
+- **Why not C:** it waits on the ledger.
+
+### Consequences
+- Events are lost when the queue overflows, when a shutdown finds Postgres down, and when the process is killed. The first two are counted and logged at ERROR; the last is silent, and during an outage it takes the whole queue.
+- `UsageSink` hides the transport. Look at A again when a second system must consume the events, when the ledger moves to its own database, or when auth stops depending on Postgres.
+- Nothing uses Redpanda. FND-08 removes the `redpanda` service, `SharedRedpanda` and `kafka-clients`, if the user does not want a broker in v1 for its own sake. ARCH-1 keeps `org.apache.kafka` out of core.
 - 2026-11-03 (FND-02): the dev stack and `test-support` run Redpanda v26.2.6 so option A can be evaluated; if COST-02 picks B, the `redpanda` service and `SharedRedpanda` are removed. Licences accepted for local and CI use only (images unmodified, nothing redistributed): Redpanda BSL 1.1 and Redis 8 (tri-licence incl. AGPLv3), user: "Redpanda + Redis 8 (Recommended)".
 
 ---
@@ -658,6 +667,40 @@ Full options and reasoning in [COST-01](specs/COST-01-price-catalog.md), ADR-COS
 - Sums over calls are computed in Postgres `numeric`: a `Long` holds 9.2 million USD in pico-USD.
 - The ledger can point at one price row, whose rates never change.
 - Pricing reads an in-memory snapshot, so it works where nothing may suspend, and another replica can use an old price for up to `llmgw.prices.refresh-interval` after an unscheduled change.
+
+---
+
+<a id="adr-025"></a>
+## ADR-025: Usage ledger contract
+
+- **Status:** Accepted
+- **Date:** 2026-12-28
+
+### Context
+RTE-02, GRD-04, CACHE-01, CACHE-02, COST-03, COST-04 and AGT-08 write to the usage ledger or read it. Each needs one answer to: what a row stands for, what identifies it, and what it says when a cost or a token count is not known. One request can lead to several billed provider calls.
+
+### Options
+Full options and reasoning in [COST-02](specs/COST-02-usage-ledger.md), ADR-COST-02-002 to -005. In short:
+- Row: one per request; one per provider call.
+- Key: the request ID; a fresh event ID; the request ID and the call's index in the request.
+- A call that may be billed and has no usage: no row; a price on an estimated input; a row with no tokens.
+- Who records: the HTTP handlers; a decorator of the ports; the core services.
+
+### Decision
+- **Row:** one per provider call that was billed or may have been. A call that was refused or never sent has none.
+- **Key:** (`request_id`, `call_index`), the index counted from 0 by the code that makes the calls. A second event with the same key changes nothing.
+- **Append-only:** no row is updated or deleted. A correction is COST-03's to define, as a new row.
+- **Cost:** pico-USD with the ID of the price row, or a null cost with a reason, never both and never neither ([ADR-024](#adr-024)).
+- **Unknown usage:** null tokens and the reason `usage_unknown`. An estimate is used only for a call that delivered output, and is flagged.
+- **Recording:** core's `CallMeter`, once per provider call, through `UsageSink`, which neither suspends, blocks nor throws. The ledger fails open: it never delays or fails a client's call.
+- **Client:** the cost of a call is a decimal string in USD, in `x-gateway-cost-usd` or in `llmgw.cost_usd` beside a stream's `usage`. Absent means unknown, never free.
+
+### Consequences
+- An item that adds a provider call to a request (a retry, a repair, an embedding for a lookup) numbers it and meters it.
+- A new `ProviderFailure` does not compile until it says whether the provider may have billed.
+- A sum over the ledger states how many rows have no cost.
+- The primary key is in time order, because the request ID is a UUIDv7: a period is a range of it, and the table can be partitioned by it.
+- The ledger can be below the provider's invoice: `usage_unknown` rows, estimates and lost events. It is an account of usage, not an invoice.
 
 ---
 

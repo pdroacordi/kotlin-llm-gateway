@@ -129,7 +129,7 @@ fi
 # 4. Usage.
 post "$(stream_body Hi ',"stream_options":{"include_usage":true}')"
 check_has "4 asked: usage chunk" "$BODY" '"choices":[],"usage":{"prompt_tokens"'
-check_lacks "4 asked: no extension" "$BODY" "$EXTENSION"
+check_lacks "4 asked: not flagged" "$BODY" '"usage_estimated"'
 post "$(stream_body)"
 check_lacks "4 silent: no usage" "$BODY" '"usage"'
 post "$(stream_body Hi ',"stream_options":{"include_usage":null}')"
@@ -137,7 +137,8 @@ check "4 null counts as absent: status" "$STATUS" 200
 check_lacks "4 null counts as absent: no usage" "$BODY" '"usage"'
 scenario '{"otherwise":{"usage":{"omit":true}}}'
 post "$(stream_body Hi ',"stream_options":{"include_usage":true}')"
-check_has "4 omitted: flagged" "$BODY" "\"$EXTENSION\":{\"usage_estimated\":true}"
+# No closing brace: a priced mock-chat has cost_usd after it.
+check_has "4 omitted: flagged" "$BODY" "\"$EXTENSION\":{\"usage_estimated\":true"
 post "$(stream_body)"
 check_lacks "4 omitted, silent: no chunk" "$BODY" "\"$EXTENSION\""
 

@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import kotlin.time.Duration
 
@@ -24,6 +25,8 @@ sealed interface ChatStreamEvent {
 
     data class Chunk(
         val chunk: ChatChunk,
+        /** Of the usage in [chunk]; null exactly when it has none. */
+        val cost: CallCost? = null,
     ) : ChatStreamEvent
 
     data class Completed(

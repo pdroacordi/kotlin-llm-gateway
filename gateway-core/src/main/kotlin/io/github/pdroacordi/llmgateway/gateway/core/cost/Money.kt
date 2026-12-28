@@ -10,11 +10,7 @@ value class RatePerToken(
     }
 
     /** Shortest decimal, USD per million tokens. */
-    fun toUsdPerMillion(): String {
-        val decimals = (picoUsd % PER_USD).toString().padStart(DECIMALS, '0').trimEnd('0')
-        val whole = (picoUsd / PER_USD).toString()
-        return if (decimals.isEmpty()) whole else "$whole.$decimals"
-    }
+    fun toUsdPerMillion(): String = shortestDecimal(picoUsd, PER_USD, DECIMALS)
 
     companion object {
         /** Null for anything but a plain decimal below 1 000 000 with at most six decimals. */
@@ -41,4 +37,23 @@ value class Cost(
     init {
         require(picoUsd >= 0) { "A cost cannot be negative." }
     }
+
+    /** Shortest exact decimal, USD. */
+    fun toUsd(): String = shortestDecimal(picoUsd, PER_USD, DECIMALS)
+
+    private companion object {
+        const val DECIMALS = 12
+        const val PER_USD = 1_000_000_000_000L
+    }
+}
+
+/** [units] over [perWhole], which is 10 to the power of [decimals]. */
+private fun shortestDecimal(
+    units: Long,
+    perWhole: Long,
+    decimals: Int,
+): String {
+    val fraction = (units % perWhole).toString().padStart(decimals, '0').trimEnd('0')
+    val whole = (units / perWhole).toString()
+    return if (fraction.isEmpty()) whole else "$whole.$fraction"
 }

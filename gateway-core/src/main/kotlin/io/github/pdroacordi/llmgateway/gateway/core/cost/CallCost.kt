@@ -2,6 +2,9 @@ package io.github.pdroacordi.llmgateway.gateway.core.cost
 
 /** A call the catalog cannot price correctly is [Unpriced], never 0 (ADR-024). */
 sealed interface CallCost {
+    /** What a client is shown: null when no cost is known, which never means free. */
+    val usd: String? get() = (this as? Priced)?.cost?.toUsd()
+
     data class Priced(
         val cost: Cost,
         val price: ModelPrice,
@@ -28,4 +31,7 @@ enum class UnpricedReason {
     /** The provider's counts contradict each other. */
     INCONSISTENT_USAGE,
     OVERFLOW,
+
+    /** Nobody reported what the call used. Only [CallMeter] gives it. */
+    USAGE_UNKNOWN,
 }

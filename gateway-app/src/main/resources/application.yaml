@@ -86,6 +86,14 @@ llmgw:
     refresh-interval: 30s
     # The first load, attempts included; the start goes on without prices after it. Positive, at most 2m.
     startup-timeout: 10s
+  usage-ledger:
+    # One append of up to 500 rows, acquire and query together. Positive, at most 10s.
+    store-timeout: 2s
+    # Events held in memory while Postgres is away, about 0.6 KB each; past it a new event is lost. 1000 to 1000000
+    # (COST-02 section 5, Sizing).
+    buffer-size: 10000
+    # What the last writes may add to a shutdown. Positive, at most 30s.
+    shutdown-timeout: 5s
   providers:
     # Where a model no prefix claims goes; must be enabled. RTE-01 replaces this.
     default-provider: openai

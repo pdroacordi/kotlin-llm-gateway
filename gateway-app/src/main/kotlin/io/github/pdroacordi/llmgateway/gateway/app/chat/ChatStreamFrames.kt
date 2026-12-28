@@ -4,7 +4,6 @@ import io.github.pdroacordi.llmgateway.gateway.app.error.GatewayErrorException
 import io.github.pdroacordi.llmgateway.gateway.app.error.StreamErrorFrames
 import io.github.pdroacordi.llmgateway.gateway.app.request.GatewayHeaders
 import io.github.pdroacordi.llmgateway.gateway.app.web.SseFrames
-import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatChunk
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatStreamEvent
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import kotlinx.coroutines.CancellationException
@@ -34,7 +33,7 @@ internal class ChatStreamFrames(
             .transform { event ->
                 when (event) {
                     is ChatStreamEvent.Started -> start(event)
-                    is ChatStreamEvent.Chunk -> emit(frame(event.chunk))
+                    is ChatStreamEvent.Chunk -> emit(frame(event))
                     is ChatStreamEvent.Completed -> emit(finish(SseFrames.DONE))
                     is ChatStreamEvent.Failed -> emit(failed(event))
                 }
@@ -53,8 +52,8 @@ internal class ChatStreamFrames(
         headers.set(GatewayHeaders.DEPLOYMENT, event.deployment.id.value)
     }
 
-    private fun frame(chunk: ChatChunk): ByteArray =
-        SseFrames.data(mapper.writeValueAsBytes(ChatChunkWriter.write(chunk, includeUsage, mapper.nodeFactory)))
+    private fun frame(event: ChatStreamEvent.Chunk): ByteArray =
+        SseFrames.data(mapper.writeValueAsBytes(ChatChunkWriter.write(event, includeUsage, mapper.nodeFactory)))
 
     private fun failed(event: ChatStreamEvent.Failed): ByteArray {
         if (!started) throw GatewayErrorException(event.failure)

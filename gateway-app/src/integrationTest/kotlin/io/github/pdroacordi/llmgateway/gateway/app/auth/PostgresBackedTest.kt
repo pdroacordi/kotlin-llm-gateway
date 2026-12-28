@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
     properties = [
         "llmgw.test.team-store=postgres",
         "llmgw.test.price-store=postgres",
+        "llmgw.test.usage-ledger=postgres",
         "spring.flyway.enabled=true",
     ],
 )

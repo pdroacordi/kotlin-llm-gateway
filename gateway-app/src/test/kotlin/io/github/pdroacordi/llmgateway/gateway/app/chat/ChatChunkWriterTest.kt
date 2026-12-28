@@ -2,16 +2,24 @@ package io.github.pdroacordi.llmgateway.gateway.app.chat
 
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatChunk
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatExtensions
+import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatStreamEvent
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChunkChoice
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChunkDelta
 import io.github.pdroacordi.llmgateway.gateway.core.chat.FinishReason
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ModelName
 import io.github.pdroacordi.llmgateway.gateway.core.chat.TokenCount
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Usage
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
+import io.github.pdroacordi.llmgateway.gateway.core.cost.Cost
+import io.github.pdroacordi.llmgateway.gateway.core.cost.TestPrices
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UnpricedReason
 import io.github.pdroacordi.llmgateway.gateway.core.json.JsonValue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import tools.jackson.databind.json.JsonMapper
 
 class ChatChunkWriterTest {
@@ -20,7 +28,11 @@ class ChatChunkWriterTest {
     private fun written(
         chunk: ChatChunk,
         includeUsage: Boolean = false,
-    ): String = mapper.writeValueAsString(ChatChunkWriter.write(chunk, includeUsage, mapper.nodeFactory))
+        cost: CallCost? = null,
+    ): String {
+        val event = ChatStreamEvent.Chunk(chunk, cost)
+        return mapper.writeValueAsString(ChatChunkWriter.write(event, includeUsage, mapper.nodeFactory))
+    }
 
     private fun chunk(
         choice: ChunkChoice,
@@ -72,6 +84,63 @@ class ChatChunkWriterTest {
         )
     }
 
+    /** The `llmgw` member as written, or null. */
+    private fun extension(
+        provider: JsonValue? = null,
+        cost: CallCost? = null,
+        usage: Usage? = USAGE,
+        includeUsage: Boolean = true,
+    ): String? {
+        val extras = JsonValue.Object(listOfNotNull(provider?.let { ChatExtensions.MEMBER to it }).toMap())
+        val json = written(ChatChunk("c", 1, ModelName("m"), emptyList(), usage, extras), includeUsage, cost)
+        return mapper.readTree(json).get(ChatExtensions.MEMBER)?.toString()
+    }
+
+    private fun members(vararg members: Pair<String, JsonValue>) = JsonValue.Object(mapOf(*members))
+
+    @Test
+    fun `a priced usage carries its cost, beside the estimate flag when both apply`() {
+        val estimated = USAGE.copy(estimated = true)
+
+        assertEquals("""{"cost_usd":"0.000891"}""", extension(cost = PRICED))
+        assertEquals("""{"usage_estimated":true,"cost_usd":"0.000891"}""", extension(cost = PRICED, usage = estimated))
+    }
+
+    @Test
+    fun `an unpriced usage carries neither a cost nor a reason`() {
+        assertNull(extension(cost = CallCost.Unpriced(UnpricedReason.NO_PRICE)))
+    }
+
+    @Test
+    fun `a client that did not ask for usage gets no cost`() {
+        assertNull(extension(cost = PRICED, includeUsage = false))
+    }
+
+    @Test
+    fun `what the provider sent under the same member stays, before the gateway's names`() {
+        val provider = members("theirs" to JsonValue.Text("kept"))
+
+        assertEquals("""{"theirs":"kept","cost_usd":"0.000891"}""", extension(provider, PRICED))
+        assertEquals("""{"theirs":"kept"}""", extension(provider))
+        assertEquals("""{"theirs":"kept"}""", extension(provider, includeUsage = false))
+        assertEquals("{}", extension(members()))
+        assertEquals(""""text"""", extension(JsonValue.Text("text")))
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a provider's value under the gateway's names is dropped, priced or not`(includeUsage: Boolean) {
+        val forged = arrayOf("cost_usd" to JsonValue.Text("99"), "usage_estimated" to JsonValue.Bool(true))
+
+        assertNull(extension(members(*forged), includeUsage = includeUsage))
+        assertNull(extension(members(*forged), usage = null, includeUsage = includeUsage))
+        assertEquals(
+            """{"theirs":1}""",
+            extension(members("theirs" to JsonValue.Number("1"), *forged), includeUsage = includeUsage),
+        )
+        assertEquals("""{"cost_usd":"0.000891"}""", extension(members(*forged), PRICED))
+    }
+
     @Test
     fun `presence is preserved - an absent content stays absent and a null stays null`() {
         val absent = written(chunk(ChunkChoice(0, ChunkDelta())))
@@ -94,5 +163,6 @@ class ChatChunkWriterTest {
 
     private companion object {
         val USAGE = Usage(TokenCount(14), TokenCount(2))
+        val PRICED = CallCost.Priced(Cost(891_000_000), TestPrices.price(1))
     }
 }

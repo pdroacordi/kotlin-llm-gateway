@@ -1,5 +1,7 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UnpricedReason
 import io.github.pdroacordi.llmgateway.gateway.core.json.JsonValue
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys
@@ -54,6 +56,7 @@ class ChatRequestTest {
     }
 
     companion object {
+        val COST = CallCost.Unpriced(UnpricedReason.NO_PRICE)
         private const val CANARY = "canary-text"
         private val USER = ChatMessage(Role("user"), MessageContent.Text("Hi"))
         private val SECRET_EXTRAS = JsonValue.Object(mapOf("note" to JsonValue.Text(CANARY)))
@@ -102,7 +105,7 @@ class ChatRequestTest {
                 named("Usage", USAGE),
                 named("ChatCall", CALL),
                 named("ProviderResult.Completed", ProviderResult.Completed(COMPLETION, USAGE)),
-                named("ChatOutcome.Answered", ChatOutcome.Answered(DEPLOYMENT, COMPLETION, USAGE)),
+                named("ChatOutcome.Answered", ChatOutcome.Answered(DEPLOYMENT, COMPLETION, USAGE, COST)),
             ).map { Arguments.of(it) }
     }
 }

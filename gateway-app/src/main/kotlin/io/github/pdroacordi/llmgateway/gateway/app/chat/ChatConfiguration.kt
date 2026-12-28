@@ -4,6 +4,7 @@ import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatCompletionService
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatModelPort
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ModelResolver
 import io.github.pdroacordi.llmgateway.gateway.core.chat.UsageEstimator
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallMeter
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.web.reactive.function.server.RouterFunction
@@ -22,7 +23,8 @@ class ChatConfiguration {
         resolver: ModelResolver,
         port: ChatModelPort,
         estimator: UsageEstimator,
-    ): ChatCompletionService = ChatCompletionService(resolver, port, estimator, TimeSource.Monotonic)
+        meter: CallMeter,
+    ): ChatCompletionService = ChatCompletionService(resolver, port, estimator, TimeSource.Monotonic, meter)
 
     @Bean
     fun chatHandler(

@@ -64,8 +64,11 @@ class OpenAiEmbeddingAdapter internal constructor(
 
     override suspend fun embed(call: EmbeddingCall): EmbeddingResult {
         val started = clock.millis()
+        var sent = false
         return try {
-            when (val exchange = exchange(call)) {
+            val body = requestBody(call)
+            sent = true
+            when (val exchange = exchange(call, body)) {
                 is Exchange.Received -> interpret(call, exchange.response, started)
                 is Exchange.Broken -> broken(call, exchange.failure, started)
             }
@@ -73,20 +76,24 @@ class OpenAiEmbeddingAdapter internal constructor(
             // Only the lane's: `exchange` answers its own as Broken.
             transportFailure(call, deadline, started)
         } catch (_: RejectedExecutionException) {
-            // Shutdown only: a stage past admission is refused by nothing but a closed lane. The provider may bill, yet
-            // none failed, so RTE-02 must not fall back on this.
-            EmbeddingResult.Busy
+            // Shutdown only: a stage past admission is refused by nothing but a closed lane. No provider failed, so
+            // RTE-02 must not fall back on either.
+            if (sent) EmbeddingResult.Abandoned else EmbeddingResult.Busy
         }
     }
 
-    private suspend fun exchange(call: EmbeddingCall): Exchange {
-        val body =
-            checkNotNull(
-                lane.runAdmitted {
-                    mapper.writeValueAsBytes(OpenAiEmbeddingRequestWriter.write(call, mapper.nodeFactory))
-                },
-            )
-        return upstream.exchange(
+    private suspend fun requestBody(call: EmbeddingCall): ByteArray =
+        checkNotNull(
+            lane.runAdmitted {
+                mapper.writeValueAsBytes(OpenAiEmbeddingRequestWriter.write(call, mapper.nodeFactory))
+            },
+        )
+
+    private suspend fun exchange(
+        call: EmbeddingCall,
+        body: ByteArray,
+    ): Exchange =
+        upstream.exchange(
             endpoint,
             config.requestTimeout,
             {
@@ -96,7 +103,6 @@ class OpenAiEmbeddingAdapter internal constructor(
             body,
             readOnLane(lane),
         )
-    }
 
     private suspend fun interpret(
         call: EmbeddingCall,

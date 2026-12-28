@@ -55,7 +55,7 @@ services:
     logging: *logging
 
   redpanda:
-    # Provisional until COST-02 settles ADR-010.
+    # Nothing uses it since COST-02 settled ADR-010; FND-08 decides whether it stays.
     image: docker.redpanda.com/redpandadata/redpanda:v26.2.6
     command:
       - redpanda

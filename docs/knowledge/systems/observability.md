@@ -39,7 +39,7 @@ Every request that reaches WebFlux, `/actuator/**` excepted, is one trace: a ser
 3. Span names and attribute names exist only in `gateway-infra`'s `.otel`, and no public signature there has an OpenTelemetry type. A client's or provider's string reaches a span only through `SafeLabel`. `SpanMappingTest` compares whole attribute maps, so an extra attribute fails.
 4. The trace is a parameter with no default, never a thread-local. A caller's `traceparent` becomes a span link, never a parent or a sampling decision; `tracestate`, `baggage` and B3 are not read; no trace header reaches a provider (ADR-023). `OtelTracingTest`, `ServerSpanDecoratorTest`, `TraceEndToEndTest`.
 5. Tracing fails open: an outage or a defect costs spans, never a status, and is never an ERROR line. `ExporterFailureTest`, `OtelTracingTest`.
-6. A span ends once, and the first `end` wins. A stream's span ends in the flow's `finally`, before `onEnd`. `StageHelperTest`, `OtelTracingTest`, `ChatCompletionServiceStreamTest`.
+6. A span ends once, and the first `end` wins. A stream's span ends in the flow's `finally`, after `CallMeter` has recorded the usage event and before `onEnd`, which runs even if the span's end throws ([bug](../bugs/stream-usage-event-lost-when-the-span-end-throws.md)). `StageHelperTest`, `OtelTracingTest`, `ChatCompletionServiceStreamTest`.
 7. No Micrometer tracing bridge or OTLP metrics registry is on the classpath, so only spans we name exist. `TracingClasspathTest`.
 8. `traceId` is on every log line of a request that has `requestId`, the mapper's included, with export off too. `TraceLogCorrelationTest`, `UntracedLogCorrelationTest`.
 
@@ -47,7 +47,7 @@ Every request that reaches WebFlux, `/actuator/**` excepted, is one trace: a ser
 
 - **Core port** (`core/trace`). `RequestTracer.begin` gives a `ServerTrace`, which is a `RequestTrace`. `RequestTrace.begin(stage)` gives a `StageSpan`, ended with a `StageResult`: an `Ending` (`Passed`, `Failed(status, code)`, `Cancelled`, `Crashed`) and, for a model call, a `Generation`. A `suspend` stage uses the inline helper `trace.stage(Stage.X, ::toResult) { ... }` (`RequestTracer.kt:64`), which records a cancellation or a bug and catches neither. `Untraced` is for code outside a request, such as a unit test.
 - **Server span** (`ServerSpanDecorator.kt:15`). An `HttpHandlerDecoratorFactory`, outside the filters and the error mapper, so it sees the final status, a 404 and a cancel (ADR-OBS-01-003). It begins on subscription and ends in `doFinally`. It puts a `ServerSpan` in the Reactor context, which `RequestContextWebFilter` alone reads and puts on `RequestContext`. `ServerSpan` collects what the request learns: request ID and exchange (filter), team (`AuthWebFilter`), error code (the mapper, and `ChatHandler.end` for a stream that fails after a 200).
-- **Stages.** `AuthWebFilter` wraps `authenticate` and `check`, not the chain. `ChatCompletionService` and `EmbeddingService` wrap the port call. A stream's span opens inside the cold flow, after `resolve` and before `port.stream` (`ChatCompletionService.kt:72`), so a client that leaves before the body is subscribed leaves no model-call span.
+- **Stages.** `AuthWebFilter` wraps `authenticate` and `check`, not the chain. `ChatCompletionService` and `EmbeddingService` wrap the port call. A stream's span opens inside the cold flow, after `resolve` and before `port.stream` (`ChatCompletionService.kt:87`), so a client that leaves before the body is subscribed leaves no model-call span.
 - **Adapter** (`OtelTracing.kt:64`). The SDK, wired by hand (ADR-OBS-01-002). The parent is held by the span object. Attributes are written at the end, so a refused model name is never written first. `BatchSpanProcessor` queues ended spans and a daemon thread POSTs them as protobuf.
 - **Start and stop** (`TracingConfiguration.kt:16`). `warmUp()` runs every stage and ending through throwaway tracers before the server accepts requests, so no class or service provider loads on an event loop. Spring calls `close()`, which flushes.
 
@@ -105,7 +105,7 @@ Fails open: no case below changes a response.
 - **A stopped collector looks slow.** The WARN names `java.io.InterruptedIOException`, a timeout class (OBS-04).
 - **Sampling below 1.0:** a logged `traceId` may have no trace.
 - **A secret of no known shape in `model`** is recorded if it passes `SafeLabel` and the call does not end in `model_not_found`. Accepted.
-- **No spans inside an adapter**, Postgres or the embeddings lane, and none per retry (RTE-02).
+- **No spans inside an adapter**, Postgres or the embeddings lane, and none per retry (RTE-02). A ledger append has none either: it serves many requests and runs after them. The request ID joins a ledger row to its trace ([cost](cost.md)).
 
 ## Configuration
 

@@ -202,12 +202,12 @@ class OpenAiEmbeddingAdapterFailureTest {
     }
 
     @Test
-    fun `a lane that refuses the reply's copy answers Busy`() {
+    fun `a lane that refuses the reply's copy answers Abandoned, since the provider may bill`() {
         val adapter = adapter()
         reply = """{"data":[{"index":0,"embedding":[0.5]}],"model":"m"}""".encodeToByteArray()
         onRequest = { adapter.lane.close() }
 
-        assertEquals(EmbeddingResult.Busy, embed(adapter))
+        assertEquals(EmbeddingResult.Abandoned, embed(adapter))
     }
 
     /** Keeps a lane of one thread and one queue slot full, as parses do under load, while [block] runs. */

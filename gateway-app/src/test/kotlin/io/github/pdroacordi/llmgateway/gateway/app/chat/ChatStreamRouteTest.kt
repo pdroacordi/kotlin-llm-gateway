@@ -1,6 +1,9 @@
 package io.github.pdroacordi.llmgateway.gateway.app.chat
 
+import io.github.pdroacordi.llmgateway.gateway.app.price
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderStreamEvent
+import io.github.pdroacordi.llmgateway.gateway.core.cost.PriceBook
+import io.github.pdroacordi.llmgateway.gateway.core.cost.PriceStorePort
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import io.github.pdroacordi.llmgateway.gateway.core.error.toReply
@@ -42,6 +45,8 @@ import kotlin.uuid.Uuid
 @ExtendWith(OutputCaptureExtension::class)
 class ChatStreamRouteTest(
     @Autowired private val provider: FakeChatModelPort,
+    @Autowired private val prices: PriceStorePort,
+    @Autowired private val book: PriceBook,
     @LocalServerPort private val port: Int,
 ) {
     private val http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
@@ -151,6 +156,30 @@ class ChatStreamRouteTest(
 
         assertTrue(""""usage":null""" in frames.first()) { frames.first() }
         assertTrue(""""prompt_tokens":14""" in frames[frames.size - 2]) { frames.toString() }
+    }
+
+    @Test
+    fun `a priced model's cost is on the usage chunk only, and in no header`() {
+        book.price(prices, "mock-priced")
+
+        val response = post(withOptions("""{"include_usage":true}""").replace("mock-chat", "mock-priced"))
+
+        val frames = response.body().split("\n\n").filter { it.isNotEmpty() }
+        assertEquals(1, frames.count { "llmgw" in it }) { frames.toString() }
+        val usage = mapper.readTree(frames[frames.size - 2].removePrefix("data: "))
+        assertEquals("0.000072", usage.at("/llmgw/cost_usd").stringValue())
+        assertEquals(14, usage.at("/usage/prompt_tokens").intValue())
+        assertNull(response.header("x-gateway-cost-usd"))
+    }
+
+    @Test
+    fun `without include_usage a priced model's frames are the bytes of an unpriced one's`() {
+        book.price(prices, "mock-priced")
+
+        val unpriced = post(STREAM.replace("mock-chat", "mock-unpriced")).body()
+
+        assertEquals(unpriced, post(STREAM.replace("mock-chat", "mock-priced")).body())
+        assertFalse("llmgw" in unpriced) { unpriced }
     }
 
     @Test

@@ -4,6 +4,12 @@ import io.github.pdroacordi.llmgateway.gateway.core.chat.Deployment
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ModelResolver
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Usage
 import io.github.pdroacordi.llmgateway.gateway.core.chat.UsageEstimator
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallIndex
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallMeter
+import io.github.pdroacordi.llmgateway.gateway.core.cost.CallOperation
+import io.github.pdroacordi.llmgateway.gateway.core.cost.MeteredCall
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UsageEventId
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamId
@@ -21,6 +27,7 @@ sealed interface EmbeddingOutcome {
         val deployment: Deployment,
         val list: EmbeddingList,
         val usage: Usage,
+        val cost: CallCost,
     ) : EmbeddingOutcome
 
     data class Rejected(
@@ -36,6 +43,7 @@ class EmbeddingService(
     private val resolver: ModelResolver,
     private val port: EmbeddingModelPort,
     private val estimator: UsageEstimator,
+    private val meter: CallMeter,
 ) {
     suspend fun embed(
         requestId: RequestId,
@@ -45,19 +53,32 @@ class EmbeddingService(
     ): EmbeddingOutcome {
         val deployment = resolver.resolve(request.model)
         val call = EmbeddingCall(requestId, team, deployment, request.input, request.extras)
+        val event = UsageEventId(requestId, CallIndex.FIRST)
+        val metered = MeteredCall(event, team, CallOperation.EMBEDDINGS, deployment)
         return trace.stage(Stage.Embeddings(deployment), ::stageResult) {
-            when (val result = port.embed(call)) {
-                is EmbeddingResult.Embedded -> {
-                    val usage = result.usage ?: estimator.estimate(request.input)
-                    EmbeddingOutcome.Answered(deployment, result.list, usage)
-                }
+            // Inside the stage: a span that fails to end must not record the call a second time.
+            meter.metering(metered) {
+                when (val result = port.embed(call)) {
+                    is EmbeddingResult.Embedded -> {
+                        val usage = result.usage ?: estimator.estimate(request.input)
+                        val cost = meter.answered(metered, usage, result.list.model)
+                        EmbeddingOutcome.Answered(deployment, result.list, usage, cost)
+                    }
 
-                is EmbeddingResult.Failed -> {
-                    EmbeddingOutcome.Rejected(result.failure)
-                }
+                    is EmbeddingResult.Failed -> {
+                        meter.failed(metered, result.failure)
+                        EmbeddingOutcome.Rejected(result.failure)
+                    }
 
-                EmbeddingResult.Busy -> {
-                    EmbeddingOutcome.Busy
+                    // Nothing was sent.
+                    EmbeddingResult.Busy -> {
+                        EmbeddingOutcome.Busy
+                    }
+
+                    EmbeddingResult.Abandoned -> {
+                        meter.abandoned(metered)
+                        EmbeddingOutcome.Busy
+                    }
                 }
             }
         }

@@ -241,5 +241,11 @@ sealed interface TeamStoreFailure : GatewayError {
     data object KeyNameTaken : TeamStoreFailure
 }
 
+/** A store of prices or of usage is down, slow or out of connections. */
+sealed interface CostStoreFailure : GatewayError
+
 /** The price store is down, slow or out of connections. */
-data object PriceStoreUnavailable : GatewayError
+data object PriceStoreUnavailable : CostStoreFailure
+
+/** The usage ledger is down, slow or out of connections. No request waits on it, so no `/v1` reply has this. */
+data object UsageLedgerUnavailable : CostStoreFailure

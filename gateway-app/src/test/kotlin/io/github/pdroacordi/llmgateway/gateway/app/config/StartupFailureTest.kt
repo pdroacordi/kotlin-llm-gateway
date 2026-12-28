@@ -205,6 +205,24 @@ class StartupFailureTest {
         assertTrue("llmgw.prices.$name" in failure.chain()) { failure.chain() }
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "store-timeout, 0s",
+        "store-timeout, 11s",
+        "buffer-size, 999",
+        "buffer-size, 1000001",
+        "shutdown-timeout, 0s",
+        "shutdown-timeout, 31s",
+    )
+    fun `a usage ledger property out of bounds stops the app, naming the property`(
+        name: String,
+        value: String,
+    ) {
+        val failure = start("--llmgw.usage-ledger.$name=$value")
+
+        assertTrue("llmgw.usage-ledger.$name" in failure.chain()) { failure.chain() }
+    }
+
     @Test
     fun `a hung Postgres stops the start at Flyway`() {
         BlackHoleServer().use { server ->

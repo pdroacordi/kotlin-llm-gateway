@@ -29,14 +29,14 @@ Hexagonal, in Gradle modules ([ADR-005](docs/DECISIONS.md#adr-005)). Dependencie
 
 ```
 gateway-app ──▶ gateway-core ◀── gateway-providers   (OpenAI, Anthropic, mock)
-     └────────▶ gateway-infra ──▶ gateway-core       (Redis, Postgres, Kafka, OTel)
+     └────────▶ gateway-infra ──▶ gateway-core       (Redis, Postgres, OTel)
 agent-app   ──▶ agent-core                           (calls the gateway over HTTP, like any client)
 cli                                                  (HTTP client of both apps, imports neither; ADR-012)
 mock-provider                                        (provider fake on :8090; imports nothing of ours; FND-03)
 test-support                                         (Testcontainers fixtures; integrationTest only; imports nothing of ours; FND-02)
 ```
 
-The graph above is the target. Built today: `gateway-core` (request IDs, the error model, the chat and embedding domains, teams, the trace port, prices and the cost calculation, FND-04, GW-01, GW-04, GW-05, OBS-01, COST-01), `gateway-providers` (the OpenAI and Anthropic adapters over `.upstream`, GW-01, GW-03), `gateway-infra` (the Postgres team store and its Caffeine cache, GW-04; the Postgres price store, COST-01; the OpenTelemetry adapter `.otel`, OBS-01), `gateway-app`, `mock-provider` (FND-03, a Spring Boot app that imports nothing of ours), `test-support` (FND-02, Testcontainers fixtures for `integrationTest` sources only), `architecture-tests`. [ADR-014](docs/DECISIONS.md#adr-014) says which item creates each other module and its root package. Adding a module: `include` it in `settings.gradle.kts`, apply exactly one convention plugin from `build-logic/`, add a `kover(project(...))` line to the root `build.gradle.kts` if it has production code, and put every file under its root package from the ADR-014 table.
+The graph above is the target. Built today: `gateway-core` (request IDs, the error model, the chat and embedding domains, teams, the trace port, prices, the cost calculation and the call meter, FND-04, GW-01, GW-04, GW-05, OBS-01, COST-01, COST-02), `gateway-providers` (the OpenAI and Anthropic adapters over `.upstream`, GW-01, GW-03), `gateway-infra` (the Postgres team store and its Caffeine cache, GW-04; the Postgres price store, COST-01; the Postgres usage ledger and its buffered sink `.ledger`, COST-02; the OpenTelemetry adapter `.otel`, OBS-01), `gateway-app`, `mock-provider` (FND-03, a Spring Boot app that imports nothing of ours), `test-support` (FND-02, Testcontainers fixtures for `integrationTest` sources only), `architecture-tests`. [ADR-014](docs/DECISIONS.md#adr-014) says which item creates each other module and its root package. Adding a module: `include` it in `settings.gradle.kts`, apply exactly one convention plugin from `build-logic/`, add a `kover(project(...))` line to the root `build.gradle.kts` if it has production code, and put every file under its root package from the ADR-014 table.
 
 - **Core modules are plain Kotlin.** No Spring, Reactor, Netty, JDBC/R2DBC or HTTP-client imports in `*-core`. They hold domain types, ports (interfaces) and pure policies (routing, limits, cost, cache keys). Konsist tests enforce it.
 - **One port per capability** (`ChatModelPort`, `RateLimiterPort`, `ResponseCachePort`, `GuardrailPort`, `UsageSink`, ...). Only the adapter sees a provider's or library's types.
@@ -83,7 +83,7 @@ Read the entry before touching the system. The rule beside each is the one a cha
 | Caching | (CACHE-01) | The key covers team, resolved model and every parameter that changes output. A hit never crosses teams. A blocked or errored response is never stored. |
 | Guardrails | (GRD-01) | Every rule declares fail-open or fail-closed. Input rules run before any provider call; the cache key is computed after redaction. |
 | Observability | [observability](docs/knowledge/systems/observability.md) | Spans follow the OpenTelemetry GenAI conventions, and their names and attributes exist only in `gateway-infra`'s `.otel`. Prompt and completion text are never span attributes or log fields (a team's opt-in, redacted, is OBS-03's). Tracing fails open; a caller's `traceparent` is only a link. |
-| Cost | [cost](docs/knowledge/systems/cost.md) | Cost = catalog price in effect at request time x provider-reported usage, in integer pico-USD. A call that cannot be priced correctly is unpriced with a reason, never 0. Price rows are append-only and never start in the past. Usage events are idempotent by request ID and the ledger is append-only (COST-02). |
+| Cost | [cost](docs/knowledge/systems/cost.md) | Cost = catalog price in effect at request time x provider-reported usage, in integer pico-USD. A call that cannot be priced correctly is unpriced with a reason, never 0. Price rows are append-only and never start in the past. Usage events are idempotent by request ID and call index; the ledger is append-only and never delays or fails a call. |
 | Agent runtime | (AGT-01) | A step's state is persisted before its side effect; a resumed run never repeats a completed step. Every run has step, token and time limits. Tool HTTP calls go only to registered hosts. |
 
 ## Working on the roadmap
@@ -138,7 +138,7 @@ Reserved so this stack can run beside other projects. `deploy/compose.yaml` bind
 ```
 gateway-core/        domain, ports, pure policies
 gateway-providers/   provider adapters (openai, anthropic)
-gateway-infra/       redis, postgres, kafka, otel adapters
+gateway-infra/       redis, postgres, otel adapters
 gateway-app/         Spring Boot: OpenAI-compatible API, admin API, wiring
 agent-core/          agent definitions, run/step state machine, orchestration patterns
 agent-app/           Spring Boot: registry API, run executor, gateway client

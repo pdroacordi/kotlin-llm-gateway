@@ -93,6 +93,7 @@ class ChatHandler(
                 .contentType(MediaType.APPLICATION_JSON)
                 .header(GatewayHeaders.DEPLOYMENT, outcome.deployment.id.value)
         if (outcome.usage.estimated) response.header(GatewayHeaders.USAGE_ESTIMATED, "true")
+        outcome.cost.usd?.let { response.header(GatewayHeaders.COST_USD, it) }
         val tree = ChatResponseWriter.write(outcome.completion, outcome.usage, mapper.nodeFactory)
         // Bytes: JacksonJsonEncoder logs the value it encodes, which is completion text; ByteArrayEncoder logs a size.
         return response.bodyValueAndAwait(mapper.writeValueAsBytes(tree))

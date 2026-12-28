@@ -59,21 +59,25 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Run | One execution of an agent version on an input. | `Run` |
 | Scenario | Per-model behaviour of the mock provider: ordered steps (each consumed by `times` requests) and then an `otherwise` behaviour (latency, error, fault, content, usage), set over `/__mock/scenarios`; `*` serves every model without its own. | `Scenario`, `Behaviour` |
 | Scripted tool call | A tool call a mock scenario declares in `content.toolCalls`, rendered in each provider's shape on both forms. | `ToolCallSpec`, `PlanPart.ToolCall` |
+| Server span | The root span of a request's trace, from subscription to the response's last signal. Holds the status, route, request ID, team and error code. | `ServerSpan`, `ServerTrace` |
 | Shared container | One Testcontainers container per test JVM for a backing service, started on first use and removed by Ryuk when the JVM ends; never stopped by a test or a Spring context. | `SharedPostgres`, `SharedRedis`, `SharedRedpanda`, `SharedMockProvider` |
 | Stack check | The script that checks a running local stack: services, health, loopback ports, OTLP traces to Jaeger and metrics to Prometheus, Prometheus targets, Grafana datasources; one `PASS` or `FAIL` line per check. | `tools/smoke/stack-check.sh` |
+| Stage span | The span of one pipeline stage that does I/O or takes a policy decision (`auth`, `chat`, `embeddings`), a child of the server span. Its facts are typed; only the adapter knows attribute names. | `Stage`, `StageSpan`, `StageResult` |
 | Step | One unit inside a run: a model call, a tool call or an approval. | `Step` |
 | Stream decoder | The provider's part of a stream: one upstream SSE event to chunks and a state, with no threads or timers. | `StreamDecoder`, `StreamLifecycle` |
 | Stream event | The sealed values of a stream, ending in one terminal event. | `ProviderStreamEvent`, `ChatStreamEvent` |
-| Stream summary | How a stream ended and its usage, reported once. | `StreamSummary` |
+| Stream summary | How a stream ended, its usage, response ID and model, finish reasons and time to first chunk, reported once. | `StreamSummary` |
 | Supervisor | Orchestration pattern where one agent decides which agent acts next. | `SupervisorPattern` |
 | Team | The tenant: owns keys, limits, budgets, routes and policies. Every request resolves to one. | `Team` |
 | Team context | The coroutine element holding the team, present only on an authenticated `/v1` request, so its presence is the proof. | `TeamContext` |
 | Team key | The secret a team presents on every `/v1` request: `llmgw_` plus 43 base64url characters. Stored as a key digest, shown once at creation. | `TeamKeySecret`, `TeamKey` |
 | Team store | The port for teams and keys: Postgres behind a Caffeine cache, the source of truth for who may call. | `TeamStorePort`, `PostgresTeamStore`, `CachingTeamStore` |
 | Thinking block | A provider reasoning block with an opaque signature, never put in `content`. A reply carries it in `llmgw.thinking_blocks`; a client echoes it on the assistant message in a tool loop. | `HeldThinking` |
+| Time to first chunk | From the port call to the first content or tool-call text of a stream, in seconds on the span. A role-only chunk does not count, so it is not TTFT. | `StreamSummary.timeToFirstChunk`, `gen_ai.response.time_to_first_chunk` |
 | Tool | A registered HTTP capability an agent can call, described by a JSON schema, on an allowlisted host. | `ToolDefinition` |
 | Tool call characters | The characters of `function.name` and `function.arguments` in a `tool_calls` member, read from `extras` and counted as output in a usage estimate. | `toolCallCharacters` |
-| TTFT | Time to first token: from request receipt to the first streamed chunk sent. | `ttftMs` in the end-of-stream line, until OBS-02's `ttft` metric |
+| Trace ID | The W3C ID of a request's trace, 32 hex digits, always the gateway's own; in the log beside the request ID and never a substitute for it. A caller's `traceparent` is only a link. | `TraceId`, MDC `traceId` |
+| TTFT | Time to first token: from the start of the stream's handling, after the body is read, to the first streamed chunk of any kind. Not time to first chunk. | `ttftMs` in the end-of-stream line, until OBS-02's `ttft` metric |
 | Usage | Provider-reported token counts (input, output, cached input), or an estimate flagged as such; `estimated` when the provider omitted it. | `Usage` |
 | Usage event | The message emitted once per call with team, model, usage and cost, keyed by request ID. | `UsageEvent` |
 | Workflow | A declared orchestration of agents: sequential, parallel fan-out and fan-in, or supervisor. | `Workflow` |

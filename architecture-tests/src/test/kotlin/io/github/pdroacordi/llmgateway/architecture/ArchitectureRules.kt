@@ -38,8 +38,9 @@ val CORE_FORBIDDEN_PACKAGES: List<String> =
         "io.lettuce",
         "redis.clients",
         "org.apache.kafka",
-        "io.opentelemetry.sdk",
-        "io.opentelemetry.exporter",
+        // Telemetry is a core port with typed facts (ADR-OBS-01-001).
+        "io.opentelemetry",
+        "io.micrometer",
         "java.net",
         "javax.net",
         "java.nio.channels",

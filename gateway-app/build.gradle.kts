@@ -19,6 +19,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testFixturesImplementation(platform(libs.spring.boot.dependencies))
     testFixturesImplementation(libs.spring.boot.starter.webflux)
+    testFixturesApi(testFixtures(project(":gateway-infra")))
     "integrationTestImplementation"(project(":test-support"))
     "integrationTestImplementation"(libs.openai.java)
     "integrationTestImplementation"(libs.awaitility)

@@ -44,6 +44,14 @@ spring-boot-starter-r2dbc = { module = "org.springframework.boot:spring-boot-sta
 spring-boot-starter-flyway = { module = "org.springframework.boot:spring-boot-starter-flyway" }
 flyway-database-postgresql = { module = "org.flywaydb:flyway-database-postgresql" }
 flyway-core = { module = "org.flywaydb:flyway-core" }
+# Versionless: Spring Boot's BOM imports opentelemetry-bom (ADR-OBS-01-002). For gateway-infra's `.otel` only.
+opentelemetry-sdk = { module = "io.opentelemetry:opentelemetry-sdk" }
+opentelemetry-exporter-otlp = { module = "io.opentelemetry:opentelemetry-exporter-otlp" }
+# Already brought by exporter-otlp at runtime; named so that ReportingSpanExporter can read a failure's HTTP status.
+opentelemetry-exporter-common = { module = "io.opentelemetry:opentelemetry-exporter-common" }
+opentelemetry-sdk-testing = { module = "io.opentelemetry:opentelemetry-sdk-testing" }
+# gateway-infra's tests read the log lines they assert on.
+logback-classic = { module = "ch.qos.logback:logback-classic" }
 awaitility = { module = "org.awaitility:awaitility" }
 # The official SDK, in gateway-app's integrationTest only: a real parser and real exception classes (ADR-GW-01-009).
 openai-java = { module = "com.openai:openai-java", version.ref = "openai-java" }

@@ -597,6 +597,37 @@ Full options and reasoning in [GW-04](specs/GW-04-teams-and-api-keys.md), ADR-GW
 
 ---
 
+<a id="adr-023"></a>
+## ADR-023: Tracing contract and trust boundary
+
+- **Status:** Accepted
+- **Date:** 2026-12-28
+
+### Context
+RL-01, CACHE-01, GRD-01, COST-02, RTE-02, OBS-02, OBS-03 and AGT-08 add stages to, or read, the same trace. Each needs one answer to: how a stage gets its span, whose trace it is, and what may be on it. Callers are teams with a key, not trusted infrastructure. W3C Trace Context lets a front gateway restart a trace, and warns that a caller's flags can force tracing. ADR-011 makes the agent runtime a caller that sends trace context.
+
+### Options
+Full options and reasoning in [OBS-01](specs/OBS-01-tracing.md), ADR-OBS-01-001 to -007. For the boundary:
+- **A)** Continue the caller's trace, sampled flag included (Boot's default). One tree with the caller, but any client chooses our trace IDs and overrides our sampling, up or down.
+- **B)** Continue it only for chosen teams. A setting per team that nothing needs before AGT-08.
+- **C)** Always start a new trace, with a span link to the caller's span.
+
+For the provider side: send `traceparent`, or send nothing.
+
+### Decision
+- **Boundary:** C. Only `traceparent` is read, and only as a link; `tracestate`, baggage and B3 are ignored. Sampling is the gateway's own.
+- **Providers:** no trace header is sent. It would give a third party our identifiers for no known benefit to us. `X-Client-Request-Id` already correlates a call.
+- **Stages:** a stage that does I/O or takes a policy decision has one span, a child of the request's server span, opened through `RequestTrace`, which is passed as a parameter. Core uses no telemetry library (ARCH-1).
+- **Content:** a span holds typed facts from core. Attribute names exist only in `gateway-infra`'s `.otel`. No path, query, exception, provider message, client free text or prompt content is recorded; opt-in content is OBS-03's.
+- **Failure:** tracing fails open and never logs at ERROR.
+
+### Consequences
+- A new stage adds a `Stage` variant and its mapping branch; the build fails without the branch.
+- An agent run and its gateway calls are separate traces joined by links. A link points from the gateway to the run, so going the other way needs the run ID on the gateway's span or a search. If AGT-08 needs one tree, it revises this ADR with a way to trust that caller, for example a property of its team key.
+- The trace ID is in the log beside the request ID, which stays the ID a client quotes (ADR-015).
+
+---
+
 <!--
 Template for a new ADR (copy above this comment):
 

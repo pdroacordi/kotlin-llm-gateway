@@ -4,6 +4,11 @@ import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import io.github.pdroacordi.llmgateway.gateway.core.json.JsonValue
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys
+import io.github.pdroacordi.llmgateway.gateway.core.trace.Ending
+import io.github.pdroacordi.llmgateway.gateway.core.trace.Generation
+import io.github.pdroacordi.llmgateway.gateway.core.trace.RecordingTrace
+import io.github.pdroacordi.llmgateway.gateway.core.trace.Stage
+import io.github.pdroacordi.llmgateway.gateway.core.trace.StageResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -17,6 +22,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.TestTimeSource
 import kotlin.uuid.Uuid
 
 class ChatCompletionServiceTest {
@@ -33,15 +39,17 @@ class ChatCompletionServiceTest {
         override fun stream(call: ChatCall): Flow<ProviderStreamEvent> = error("not used by a completion")
     }
 
+    private val trace = RecordingTrace()
+
     private fun service(port: ChatModelPort): ChatCompletionService =
-        ChatCompletionService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator())
+        ChatCompletionService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator(), TestTimeSource())
 
     @Test
     fun `the resolved deployment, the request and its ID reach the port`() =
         runTest {
             val port = RecordingPort { ProviderResult.Completed(COMPLETION, PROVIDER_USAGE) }
 
-            service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST)
+            service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
 
             assertEquals(listOf(ChatCall(REQUEST_ID, TestKeys.TEAM_ID, DEPLOYMENT, REQUEST)), port.calls)
         }
@@ -51,7 +59,7 @@ class ChatCompletionServiceTest {
         runTest {
             val port = RecordingPort { ProviderResult.Completed(COMPLETION, PROVIDER_USAGE) }
 
-            val outcome = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST)
+            val outcome = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
 
             assertEquals(ChatOutcome.Answered(DEPLOYMENT, COMPLETION, PROVIDER_USAGE), outcome)
             assertFalse((outcome as ChatOutcome.Answered).usage.estimated)
@@ -62,7 +70,7 @@ class ChatCompletionServiceTest {
         runTest {
             val port = RecordingPort { ProviderResult.Completed(COMPLETION, null) }
 
-            val outcome = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST) as ChatOutcome.Answered
+            val outcome = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) as ChatOutcome.Answered
 
             assertTrue(outcome.usage.estimated)
             assertEquals(UsageEstimator().estimate(REQUEST, COMPLETION), outcome.usage)
@@ -74,7 +82,7 @@ class ChatCompletionServiceTest {
         runTest {
             val port = RecordingPort { ProviderResult.Completed(TOOL_COMPLETION, null) }
 
-            val outcome = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST) as ChatOutcome.Answered
+            val outcome = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) as ChatOutcome.Answered
 
             assertTrue(outcome.usage.estimated)
             assertEquals(TokenCount(7), outcome.usage.outputTokens)
@@ -86,7 +94,10 @@ class ChatCompletionServiceTest {
             val failure = ProviderFailure.RejectedByProvider(400, "bad_thing", "seed")
             val port = RecordingPort { ProviderResult.Failed(failure) }
 
-            assertEquals(ChatOutcome.Rejected(failure), service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST))
+            assertEquals(
+                ChatOutcome.Rejected(failure),
+                service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace),
+            )
         }
 
     @Test
@@ -102,11 +113,60 @@ class ChatCompletionServiceTest {
             val call =
                 async(
                     start = CoroutineStart.UNDISPATCHED,
-                ) { service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST) }
+                ) { service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) }
             entered.await()
             call.cancel()
 
             assertThrows<CancellationException> { call.await() }
+            assertEquals(StageResult(Ending.Cancelled), trace.onlyResult())
+        }
+
+    @Test
+    fun `an answer gives one span with the deployment and what the reply says`() =
+        runTest {
+            val choices =
+                listOf(
+                    ChatChoice(1, AssistantMessage("b"), null),
+                    ChatChoice(0, AssistantMessage("a"), FinishReason("stop")),
+                )
+            val port = RecordingPort { ProviderResult.Completed(COMPLETION.copy(choices = choices), PROVIDER_USAGE) }
+
+            service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+
+            assertEquals(Stage.Chat(DEPLOYMENT, stream = false), trace.spans.single().stage)
+            assertEquals(
+                StageResult(
+                    Ending.Passed,
+                    Generation(
+                        "chatcmpl-1",
+                        ModelName("mock-chat"),
+                        listOf(FinishReason("stop"), null),
+                        PROVIDER_USAGE,
+                    ),
+                ),
+                trace.onlyResult(),
+            )
+        }
+
+    @Test
+    fun `a failure gives one span with its status and code and no generation`() =
+        runTest {
+            val port = RecordingPort { ProviderResult.Failed(ProviderFailure.UpstreamTimeout) }
+
+            service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+
+            assertEquals(StageResult(Ending.Failed(504, "upstream_timeout")), trace.onlyResult())
+        }
+
+    @Test
+    fun `a bug in the port gives one crashed span and propagates`() =
+        runTest {
+            val port = RecordingPort { error("a bug in the port") }
+
+            assertThrows<IllegalStateException> {
+                service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+            }
+            assertEquals(StageResult(Ending.Crashed), trace.onlyResult())
         }
 
     private companion object {

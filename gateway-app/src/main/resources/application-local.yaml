@@ -6,6 +6,8 @@ spring:
     password: ${LLMGW_POSTGRES_PASSWORD:llmgw}
 
 llmgw:
+  tracing:
+    otlp-endpoint: http://127.0.0.1:${LLMGW_OTLP_HTTP_PORT:4318}/v1/traces
   auth:
     # Fixed fakes, public by design: `local` holds no real provider key (ADR-GW-04-016).
     hmac-secret: local-profile-hmac-secret-not-a-secret

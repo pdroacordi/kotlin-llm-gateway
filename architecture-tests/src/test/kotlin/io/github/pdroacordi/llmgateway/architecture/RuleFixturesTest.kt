@@ -61,6 +61,14 @@ class RuleFixturesTest {
     }
 
     @Test
+    fun `ARCH-1 fails on the OpenTelemetry API and on Micrometer in core`() {
+        val violations = coreImportsArePlainKotlin(fixture("arch-1-core-imports-telemetry"))
+        assertFlags(violations, "ARCH-1", "TelemetryInCore.kt", "imports io.opentelemetry.api.trace.Span")
+        assertFlags(violations, "ARCH-1", "TelemetryInCore.kt", "imports io.micrometer.observation.ObservationRegistry")
+        assertFlags(violations, "ARCH-1", "TelemetryInCore.kt", "references io.opentelemetry.context.Context")
+    }
+
+    @Test
     fun `ARCH-1 fails on a JSON library or a provider SDK in core`() {
         val violations = coreImportsArePlainKotlin(fixture("arch-1-core-imports-json-library"))
         assertFlags(violations, "ARCH-1", "JacksonInCore.kt", "imports tools.jackson.databind.JsonNode")

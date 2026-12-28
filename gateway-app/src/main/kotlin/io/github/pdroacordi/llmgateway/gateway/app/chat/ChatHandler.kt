@@ -10,6 +10,10 @@ import io.github.pdroacordi.llmgateway.gateway.app.web.readJsonObject
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatCompletionService
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatOutcome
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatRequest
+import io.github.pdroacordi.llmgateway.gateway.core.chat.StreamOutcome
+import io.github.pdroacordi.llmgateway.gateway.core.chat.StreamSummary
+import io.github.pdroacordi.llmgateway.gateway.core.error.ErrorCodes
+import io.github.pdroacordi.llmgateway.gateway.core.error.toReply
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamId
 import io.github.pdroacordi.llmgateway.gateway.providers.json.exactTreeReader
 import kotlinx.coroutines.Job
@@ -45,7 +49,7 @@ class ChatHandler(
         team: TeamId,
         chat: ChatRequest,
     ): ServerResponse =
-        when (val outcome = service.complete(context.requestId, team, chat)) {
+        when (val outcome = service.complete(context.requestId, team, chat, context.trace)) {
             is ChatOutcome.Answered -> ok(outcome)
             is ChatOutcome.Rejected -> throw GatewayErrorException(outcome.error)
         }
@@ -57,7 +61,7 @@ class ChatHandler(
         chat: ChatRequest,
     ): ServerResponse {
         val log = ChatStreamLog(clock, context.requestId)
-        val events = service.stream(context.requestId, team, chat, log::end)
+        val events = service.stream(context.requestId, team, chat, context.trace) { end(it, context, log) }
         val includeUsage = chat.streamOptions?.includeUsage == true
         // Without the Job, so asFlux's coroutine does not join a handler that returns before the body is written.
         val coroutine = currentCoroutineContext().minusKey(Job)
@@ -66,6 +70,20 @@ class ChatHandler(
                 ChatStreamFrames(mapper, streamErrors, context.requestId, includeUsage, headers, log).frames(events)
             }
         return ServerResponse.ok().body(inserter).awaitSingle()
+    }
+
+    // The status is 200 by then, so the server span learns of a failure after commit only from here.
+    private fun end(
+        summary: StreamSummary,
+        context: RequestContext,
+        log: ChatStreamLog,
+    ) {
+        when (val outcome = summary.outcome) {
+            is StreamOutcome.Failed -> context.span?.errorCode = outcome.failure.toReply(context.requestId).code
+            StreamOutcome.Crashed -> context.span?.errorCode = ErrorCodes.INTERNAL_ERROR
+            StreamOutcome.Completed, StreamOutcome.Cancelled -> Unit
+        }
+        log.end(summary)
     }
 
     private suspend fun ok(outcome: ChatOutcome.Answered): ServerResponse {

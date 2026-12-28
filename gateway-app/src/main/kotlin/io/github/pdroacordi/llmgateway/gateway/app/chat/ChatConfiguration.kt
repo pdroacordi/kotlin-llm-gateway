@@ -10,6 +10,7 @@ import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
 import tools.jackson.databind.json.JsonMapper
 import java.time.Clock
+import kotlin.time.TimeSource
 
 @Configuration(proxyBeanMethods = false)
 class ChatConfiguration {
@@ -21,7 +22,7 @@ class ChatConfiguration {
         resolver: ModelResolver,
         port: ChatModelPort,
         estimator: UsageEstimator,
-    ): ChatCompletionService = ChatCompletionService(resolver, port, estimator)
+    ): ChatCompletionService = ChatCompletionService(resolver, port, estimator, TimeSource.Monotonic)
 
     @Bean
     fun chatHandler(

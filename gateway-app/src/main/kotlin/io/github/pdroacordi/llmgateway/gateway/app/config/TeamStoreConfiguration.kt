@@ -10,7 +10,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import kotlin.time.toKotlinDuration
 
-/** The only `main` code that names `.gateway.infra` (ARCH-12). */
+/** The only place that names the team store's adapters; ARCH-12 keeps `.gateway.infra` inside this package. */
 @Configuration(proxyBeanMethods = false)
 class TeamStoreConfiguration {
     @Bean

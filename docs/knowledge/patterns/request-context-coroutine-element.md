@@ -4,9 +4,9 @@ type: pattern
 title: Per-request context as a coroutine context element, installed by the first CoWebFilter and mirrored into MDC
 status: active
 tags: [webflux, coroutines, logging, mdc, request-id]
-related: [patterns/one-error-funnel]
+related: [patterns/one-error-funnel, patterns/explicit-trace-with-typed-stage-facts]
 created: 2026-11-03
-updated: 2026-11-03
+updated: 2026-12-28
 source_files:
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/request/RequestContext.kt
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/request/RequestContextWebFilter.kt
@@ -49,3 +49,7 @@ Canonical use: FND-04 spec, section 5 (`docs/specs/FND-04-request-context-and-er
 ## Revision (2026-11-03)
 
 The `coRouter` pitfall above is answered from source, with the runtime proof left to GW-01. On the Spring Framework 7.0.x branch, `CoRouterFunctionDsl.CoroutineContextAwareHandlerFunction` reads `CoWebFilter.COROUTINE_CONTEXT_ATTRIBUTE` from the request attributes and runs the handler in `mono(context)`, falling back to `Dispatchers.Unconfined` when the attribute is absent. So a `coRouter` handler sees the element and the MDC copy, as a `suspend` controller does. `ChatRouteContextIntegrationTest` (GW-01 spec, section 8) proves it on a real request. Source: https://github.com/spring-projects/spring-framework/blob/7.0.x/spring-webflux/src/main/kotlin/org/springframework/web/reactive/function/server/CoRouterFunctionDsl.kt
+
+## Revision (2026-12-28)
+
+OBS-01 does not enable context propagation (ADR-OBS-01-001). The request's trace travels on this element and enters core as a parameter, and `traceId` joins the MDC map ([explicit-trace-with-typed-stage-facts](explicit-trace-with-typed-stage-facts.md)). Reactor callbacks outside a coroutine keep no MDC: log in the collector instead.

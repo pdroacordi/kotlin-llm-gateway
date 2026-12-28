@@ -20,6 +20,7 @@ What is built, what is next, and what is waiting on a decision. **This is the st
 | FND-04 | Request context and error model: request ID, OpenAI error envelope, one exception mapper | `[x]` | FND-01 | 2026-11-03 | Spec: [FND-04](specs/FND-04-request-context-and-errors.md); cross-cutting [ADR-015](DECISIONS.md#adr-015); systems entry [request-context-and-errors](knowledge/systems/request-context-and-errors.md). Built: gateway-generated UUIDv7 `x-request-id` on every response, validated and echoed `x-client-request-id`, every error as the OpenAI envelope from one `ErrorWebExceptionHandler` in `gateway.app.error` (ARCH-10). Smoke runs with the first `gateway-tester` run after FND-03; BlockHound runs in `gateway-app`'s `test` suite (2026-11-03): `RequestIdGenerator.next()` with the seeded DRBG passes on the event loop, so the `SplittableRandom` fallback is not needed. |
 | FND-05 | Upgrade to stable Spring Boot 4.2 and detekt 2.0 when released | `[ ]` | FND-01 | 2026-11-03 | FND-01 pinned the pre-release detekt 2.0.0-alpha.6 and Spring Boot 4.1.2 (ADR-FND-01-001, ADR-FND-01-002 in the [FND-01 spec](specs/FND-01-gradle-skeleton.md)). Start only once both GA releases exist. |
 | FND-06 | `mock-provider`'s `ShutdownIntegrationTest` stops closing a context on global Reactor resources | `[ ]` | FND-03 | 2026-11-04 | Same shape as the GW-04 [hang](knowledge/bugs/started-test-contexts-dispose-global-reactor-resources.md): closing a fully started context disposes the JVM's global `HttpResources` under every other context. `mock-provider` cannot use `gateway-app`'s `isolatedGateway()`, since it imports nothing of ours. |
+| FND-07 | `AnthropicBlockHoundIntegrationTest` stops failing at random on a park inside Netty's allocator | `[ ]` | GW-03 | 2026-12-28 | Exposed by OBS-01's builds: 1 stream in 2000 failed in 2 full builds, then 30+ targeted runs passed ([gotcha](knowledge/gotchas/netty-adaptive-allocator-parks-while-it-expands-its-magazines.md)). Capture the stack of a real failure first, then allow `tryExpandMagazines` by name, as for the SCRAM nonce. |
 
 ## Gateway
 
@@ -47,9 +48,10 @@ What is built, what is next, and what is waiting on a decision. **This is the st
 
 | ID | Item | Status | Needs | Updated | Notes |
 |---|---|:-:|---|---|---|
-| OBS-01 | OpenTelemetry tracing with the GenAI semantic conventions; a span per pipeline stage | `[ ]` | GW-01, FND-02 | 2026-11-03 | Creates `systems/observability`. |
+| OBS-01 | OpenTelemetry tracing with the GenAI semantic conventions; a span per pipeline stage | `[x]` | GW-01, FND-02 | 2026-12-28 | Spec: [OBS-01](specs/OBS-01-tracing.md); cross-cutting [ADR-023](DECISIONS.md#adr-023). Systems entry [observability](knowledge/systems/observability.md). Smoke: [2026-12-28](knowledge/runs/2026-12-28-smoke-tracing.md). Follow-up: OBS-04. |
 | OBS-02 | Metrics (latency, TTFT, tokens/s, cache hit rate, errors per deployment) and a Grafana dashboard | `[ ]` | OBS-01 | 2026-11-03 | |
 | OBS-03 | Structured logs with trace correlation; per-team opt-in content logging, redacted | `[ ]` | OBS-01, GRD-02 | 2026-11-03 | |
+| OBS-04 | Report spans lost at shutdown, and tell a stopped collector from a slow one in the export WARN | `[ ]` | OBS-01 | 2026-12-28 | Findings 2 and 3 of the [OBS-01 smoke](knowledge/runs/2026-12-28-smoke-tracing.md): `close()` ends at 3 s, before the 5 s export timeout, so the loss is not logged; the WARN names `InterruptedIOException`. |
 
 ## Rate limiting
 

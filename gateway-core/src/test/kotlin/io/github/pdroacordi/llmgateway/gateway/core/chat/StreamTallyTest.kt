@@ -4,13 +4,19 @@ import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import io.github.pdroacordi.llmgateway.gateway.core.json.JsonValue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TestTimeSource
 
 class StreamTallyTest {
     private val estimator = UsageEstimator()
 
-    private fun tally(request: ChatRequest = ASKING): StreamTally = StreamTally(request, DEPLOYMENT, estimator)
+    private val time = TestTimeSource()
+
+    private fun tally(request: ChatRequest = ASKING): StreamTally = StreamTally(request, DEPLOYMENT, estimator, time)
 
     private fun content(
         text: String?,
@@ -258,7 +264,17 @@ class StreamTallyTest {
         tally.feed(content("a"), content("b"), usageChunk(), ProviderStreamEvent.Completed)
 
         assertEquals(
-            StreamSummary(DEPLOYMENT, StreamOutcome.Completed, PROVIDER_USAGE, started = true, chunks = 3),
+            StreamSummary(
+                DEPLOYMENT,
+                StreamOutcome.Completed,
+                PROVIDER_USAGE,
+                started = true,
+                chunks = 3,
+                responseId = "chatcmpl-1",
+                responseModel = MODEL,
+                finishReasons = listOf(null),
+                timeToFirstChunk = Duration.ZERO,
+            ),
             tally.summary(cancelled = false),
         )
     }
@@ -405,6 +421,83 @@ class StreamTallyTest {
 
         assertEquals(listOf(ChatStreamEvent.Started(DEPLOYMENT), ChatStreamEvent.Chunk(odd.chunk)), events)
         assertEquals(TokenCount(0), tally.summary(cancelled = true).usage.outputTokens)
+    }
+
+    private fun finish(
+        index: Int,
+        reason: String?,
+    ): ProviderStreamEvent.Chunk =
+        ProviderStreamEvent.Chunk(
+            ChatChunk(
+                "chatcmpl-1",
+                CREATED,
+                MODEL,
+                listOf(ChunkChoice(index, ChunkDelta(), reason?.let(::FinishReason))),
+            ),
+        )
+
+    @Test
+    fun `the summary holds the ID and model of the latest forwarded chunk`() {
+        val tally = tally()
+        val other = ChatChunk("chatcmpl-last", CREATED, ModelName("mock-chat-2026"), emptyList())
+        tally.feed(content("a", id = "chatcmpl-first"), ProviderStreamEvent.Chunk(other))
+
+        val summary = tally.summary(cancelled = true)
+
+        assertEquals("chatcmpl-last", summary.responseId)
+        assertEquals(ModelName("mock-chat-2026"), summary.responseModel)
+    }
+
+    @Test
+    fun `a blank ID is no ID, and nothing forwarded gives neither ID nor model`() {
+        val blank = tally()
+        blank.on(content("a", id = " "))
+        val dropped = tally(SILENT)
+        dropped.on(usageChunk())
+
+        assertNull(blank.summary(cancelled = true).responseId)
+        assertNull(dropped.summary(cancelled = true).responseId)
+        assertNull(dropped.summary(cancelled = true).responseModel)
+    }
+
+    @Test
+    fun `finish reasons are one per choice in index order, the last received, null when it never arrived`() {
+        val tally = tally()
+        tally.feed(
+            content("b", index = 2),
+            finish(1, "length"),
+            finish(0, "length"),
+            finish(0, "stop"),
+            finish(0, null),
+        )
+
+        assertEquals(
+            listOf(FinishReason("stop"), FinishReason("length"), null),
+            tally.summary(cancelled = true).finishReasons,
+        )
+    }
+
+    @Test
+    fun `the time to first chunk skips a chunk that holds only a role`() {
+        val tally = tally()
+        time += 100.milliseconds
+        tally.feed(content(null), content(""))
+        assertNull(tally.summary(cancelled = true).timeToFirstChunk)
+        time += 50.milliseconds
+        tally.on(content("Hi"))
+        time += 1000.milliseconds
+        tally.on(content(" there"))
+
+        assertEquals(150.milliseconds, tally.summary(cancelled = true).timeToFirstChunk)
+    }
+
+    @Test
+    fun `tool call text counts as the first output`() {
+        val tally = tally()
+        time += 70.milliseconds
+        tally.on(tool(name = "get_weather", arguments = ""))
+
+        assertEquals(70.milliseconds, tally.summary(cancelled = true).timeToFirstChunk)
     }
 
     @Test

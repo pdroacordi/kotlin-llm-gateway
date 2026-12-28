@@ -21,4 +21,5 @@ object GatewayHeaders {
     const val MDC_REQUEST_ID = "requestId"
     const val MDC_CLIENT_REQUEST_ID = "clientRequestId"
     const val MDC_TEAM_ID = "teamId"
+    const val MDC_TRACE_ID = "traceId"
 }

@@ -1,18 +1,25 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
+import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /**
  * The state machine behind `ChatCompletionService.stream` (GW-02 section 5), which holds counts and never text. A
- * terminal outcome beats a late cancellation: the provider's answer is then complete and its usage known.
+ * terminal outcome beats a late cancellation: the provider's answer is then complete and its usage known. Build it just
+ * before the port call: the time to the first chunk runs from here.
  */
 class StreamTally(
     private val request: ChatRequest,
     private val deployment: Deployment,
     private val estimator: UsageEstimator,
+    time: TimeSource,
 ) {
+    private val calledAt = time.markNow()
     private val askedForUsage = request.streamOptions?.includeUsage == true
     private val characters = mutableMapOf<Int, Long>()
+    private val finishReasons = sortedMapOf<Int, FinishReason?>()
+    private var timeToFirstChunk: Duration? = null
     private var providerUsage: Usage? = null
     private var last: ChatChunk? = null
     private var started = false
@@ -33,20 +40,21 @@ class StreamTally(
 
     fun summary(cancelled: Boolean): StreamSummary {
         val ending = outcome ?: if (cancelled) StreamOutcome.Cancelled else StreamOutcome.Crashed
-        return StreamSummary(deployment, ending, usage(), started, chunks)
+        return StreamSummary(
+            deployment = deployment,
+            outcome = ending,
+            usage = usage(),
+            started = started,
+            chunks = chunks,
+            responseId = last?.id?.ifBlank { null },
+            responseModel = last?.model,
+            finishReasons = finishReasons.values.toList(),
+            timeToFirstChunk = timeToFirstChunk,
+        )
     }
 
     private fun chunk(chunk: ChatChunk): List<ChatStreamEvent> {
-        chunk.choices.forEach { choice ->
-            characters.merge(
-                choice.index,
-                choice.delta.content
-                    .orEmpty()
-                    .length
-                    .toLong() + toolCallCharacters(choice.delta.extras),
-                Long::plus,
-            )
-        }
+        chunk.choices.forEach(::count)
         chunk.usage?.let { providerUsage = it }
         return when {
             chunk.choices.isEmpty() && chunk.usage != null && !askedForUsage -> {
@@ -62,6 +70,17 @@ class StreamTally(
                 listOf(ChatStreamEvent.Started(deployment), forward(chunk))
             }
         }
+    }
+
+    private fun count(choice: ChunkChoice) {
+        val output =
+            choice.delta.content
+                .orEmpty()
+                .length
+                .toLong() + toolCallCharacters(choice.delta.extras)
+        characters.merge(choice.index, output, Long::plus)
+        finishReasons[choice.index] = choice.finishReason ?: finishReasons[choice.index]
+        if (output > 0 && timeToFirstChunk == null) timeToFirstChunk = calledAt.elapsedNow()
     }
 
     private fun forward(chunk: ChatChunk): ChatStreamEvent {

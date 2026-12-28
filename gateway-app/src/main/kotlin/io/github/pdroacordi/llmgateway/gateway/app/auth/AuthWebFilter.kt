@@ -2,9 +2,20 @@ package io.github.pdroacordi.llmgateway.gateway.app.auth
 
 import io.github.pdroacordi.llmgateway.gateway.app.error.GatewayErrorException
 import io.github.pdroacordi.llmgateway.gateway.app.request.GatewayHeaders
+import io.github.pdroacordi.llmgateway.gateway.app.request.RequestContext
+import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.team.Authentication
 import io.github.pdroacordi.llmgateway.gateway.core.team.OperatorAuthenticator
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamAuthenticator
+import io.github.pdroacordi.llmgateway.gateway.core.trace.AuthScope
+import io.github.pdroacordi.llmgateway.gateway.core.trace.Ending
+import io.github.pdroacordi.llmgateway.gateway.core.trace.RequestTrace
+import io.github.pdroacordi.llmgateway.gateway.core.trace.Stage
+import io.github.pdroacordi.llmgateway.gateway.core.trace.StageResult
+import io.github.pdroacordi.llmgateway.gateway.core.trace.Untraced
+import io.github.pdroacordi.llmgateway.gateway.core.trace.stage
+import io.github.pdroacordi.llmgateway.gateway.core.trace.toEnding
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.slf4j.MDCContext
 import kotlinx.coroutines.withContext
 import org.slf4j.MDC
@@ -47,13 +58,19 @@ class AuthWebFilter(
         exchange: ServerWebExchange,
         chain: CoWebFilterChain,
     ) {
-        when (val authentication = teams.authenticate(authorization)) {
+        val context = currentCoroutineContext()[RequestContext]
+        val authentication =
+            context.trace().stage(Stage.Authentication(AuthScope.TEAM), ::stageResult) {
+                teams.authenticate(authorization)
+            }
+        when (authentication) {
             is Authentication.Rejected -> {
                 throw GatewayErrorException(authentication.error)
             }
 
             is Authentication.Authenticated -> {
                 val team = authentication.team
+                context?.span?.team = team
                 val mdc = MDC.getCopyOfContextMap().orEmpty() + (GatewayHeaders.MDC_TEAM_ID to team.toString())
                 withContext(TeamContext(team) + MDCContext(mdc)) {
                     chain.filter(exchange)
@@ -69,9 +86,26 @@ class AuthWebFilter(
     ) {
         // Set first, so the rejections carry it too: one response of this API holds a key.
         exchange.response.headers.cacheControl = NO_STORE
-        operator.check(authorization)?.let { throw GatewayErrorException(it) }
+        val refusal =
+            currentCoroutineContext()[RequestContext].trace().stage(
+                Stage.Authentication(AuthScope.ADMIN),
+                ::stageResult,
+            ) {
+                operator.check(authorization)
+            }
+        refusal?.let { throw GatewayErrorException(it) }
         chain.filter(exchange)
     }
+
+    private fun RequestContext?.trace(): RequestTrace = this?.trace ?: Untraced
+
+    private fun stageResult(authentication: Authentication): StageResult =
+        when (authentication) {
+            is Authentication.Authenticated -> stageResult(null)
+            is Authentication.Rejected -> stageResult(authentication.error)
+        }
+
+    private fun stageResult(refusal: GatewayError?): StageResult = StageResult(refusal?.toEnding() ?: Ending.Passed)
 
     private companion object {
         const val NO_STORE = "no-store"

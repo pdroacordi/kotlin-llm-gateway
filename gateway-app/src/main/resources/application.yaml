@@ -51,6 +51,15 @@ llmgw:
     # How long a client's socket may take none of the bytes pending for it, on every response: a stall, not a slow
     # reader. Below stream.idle-timeout, so a stalled client is seen as a client (ADR-GW-02-009).
     client-write-timeout: 30s
+  tracing:
+    # Where spans are POSTed as OTLP protobuf, path included (.../v1/traces). Blank: nothing is recorded or exported.
+    otlp-endpoint: ${LLMGW_OTLP_TRACES_ENDPOINT:}
+    # 0 to 1, the share of traces recorded. A caller's traceparent has no say in it (ADR-023).
+    sampling-ratio: 1.0
+    # One export, retries included. Positive, at most 30s.
+    export-timeout: 5s
+    # What the last flush may add to a shutdown. Positive, at most 30s.
+    shutdown-timeout: 3s
   auth:
     # Required: 32 to 512 visible ASCII characters, used as bytes (`openssl rand -base64 32`). Losing it invalidates
     # every key (ADR-GW-04-002).
@@ -153,11 +162,16 @@ llmgw:
 logging:
   pattern:
     # MDC keys set by the two filters and the error mapper (GatewayHeaders). `[]` means no team yet.
-    correlation: "[%X{requestId:-}] [%X{teamId:-}] "
+    correlation: "[%X{requestId:-}] [%X{teamId:-}] [%X{traceId:-}] "
   level:
     # The error mapper logs every error with the request ID; this adapter would repeat a committed-response error
     # with the raw query string (docs/knowledge/bugs/committed-response-error-logged-twice-with-query-string.md).
     org.springframework.web.server.adapter.HttpWebHandlerAdapter: off
+    # It logs each refused connection at ERROR with a stack trace; ReportingSpanExporter warns instead (ADR-OBS-01-005).
+    io.opentelemetry.exporter.internal.http.HttpExporter: off
+    # It warns on every batch while a full queue drops spans, which an outage under load makes constant. Queue drops are
+    # silent until OBS-02, and what else it logs, an exporter that throws, ReportingSpanExporter reports.
+    io.opentelemetry.sdk.trace.export.BatchSpanProcessor: off
 
 management:
   health:

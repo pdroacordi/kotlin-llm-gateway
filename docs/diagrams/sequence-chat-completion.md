@@ -1,6 +1,6 @@
 # Request pipeline: chat completion
 
-Updated: 2026-11-04 (target design; GW-01 to GW-04 built the first slice)
+Updated: 2026-12-28 (target design; GW-01 to GW-04 built the first slice, OBS-01 its spans)
 
 ```mermaid
 sequenceDiagram
@@ -72,6 +72,6 @@ sequenceDiagram
 - Rate limiting runs next so a rejected request costs one Redis call.
 - Input guardrails run before the cache: the key is computed on the redacted prompt, and a prompt blocked today is not served from a cache filled before the rule existed.
 - On a stream, output rules scan a sliding window (GRD-05), and reconciliation and the usage event happen when the stream ends or the client disconnects. A stream is cold: the provider call starts when the body is subscribed, and a failure before the first chunk is still an error status.
-- Each participant is a span (OBS-01).
+- Spans (OBS-01): `ServerSpanDecorator` opens the server span before the first step and ends it on the response's last signal. Its children are `auth`, around `authenticate`, and `chat {model}`, around the port call and on a stream until the flow ends. Resolving and writing have none; limits, guardrails and cache each add theirs with their item.
 - Built by GW-01 to GW-04: request ID, auth, `ModelResolver`, `RoutingChatModelPort` over both adapters, `complete` and `stream` with the team on `ChatCall`, the reply, SSE with commit at the first frame. Limits, guardrails, cache and usage events are later items. Until RTE-01 `PrefixModelResolver` stands in for the router and there is no fallback chain.
 - The Anthropic branch of a stream is in [sequence-anthropic-stream](sequence-anthropic-stream.md).

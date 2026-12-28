@@ -11,6 +11,11 @@ import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import io.github.pdroacordi.llmgateway.gateway.core.json.JsonValue
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys
+import io.github.pdroacordi.llmgateway.gateway.core.trace.Ending
+import io.github.pdroacordi.llmgateway.gateway.core.trace.Generation
+import io.github.pdroacordi.llmgateway.gateway.core.trace.RecordingTrace
+import io.github.pdroacordi.llmgateway.gateway.core.trace.Stage
+import io.github.pdroacordi.llmgateway.gateway.core.trace.StageResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -36,6 +41,8 @@ class EmbeddingServiceTest {
         }
     }
 
+    private val trace = RecordingTrace()
+
     private fun service(port: EmbeddingModelPort): EmbeddingService =
         EmbeddingService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator())
 
@@ -44,7 +51,7 @@ class EmbeddingServiceTest {
         runTest {
             val port = RecordingPort { EmbeddingResult.Embedded(LIST, PROVIDER_USAGE) }
 
-            service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST)
+            service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
 
             assertEquals(listOf(EmbeddingCall(REQUEST_ID, TestKeys.TEAM_ID, DEPLOYMENT, INPUT, EXTRAS)), port.calls)
         }
@@ -54,7 +61,8 @@ class EmbeddingServiceTest {
         runTest {
             val port = RecordingPort { EmbeddingResult.Busy }
 
-            assertEquals(EmbeddingOutcome.Busy, service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST))
+            assertEquals(EmbeddingOutcome.Busy, service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace))
+            assertEquals(StageResult(Ending.Failed(503, "gateway_overloaded")), trace.onlyResult())
         }
 
     @Test
@@ -62,9 +70,14 @@ class EmbeddingServiceTest {
         runTest {
             val port = RecordingPort { EmbeddingResult.Embedded(LIST, PROVIDER_USAGE) }
 
-            val outcome = service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST)
+            val outcome = service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
 
             assertEquals(EmbeddingOutcome.Answered(DEPLOYMENT, LIST, PROVIDER_USAGE), outcome)
+            assertEquals(Stage.Embeddings(DEPLOYMENT), trace.spans.single().stage)
+            assertEquals(
+                StageResult(Ending.Passed, Generation(null, MODEL, emptyList(), PROVIDER_USAGE)),
+                trace.onlyResult(),
+            )
             assertFalse((outcome as EmbeddingOutcome.Answered).usage.estimated)
         }
 
@@ -73,7 +86,7 @@ class EmbeddingServiceTest {
         runTest {
             val port = RecordingPort { EmbeddingResult.Embedded(LIST, null) }
 
-            val outcome = service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST) as EmbeddingOutcome.Answered
+            val outcome = service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) as EmbeddingOutcome.Answered
 
             assertTrue(outcome.usage.estimated)
             assertEquals(TokenCount(2), outcome.usage.inputTokens)
@@ -85,7 +98,10 @@ class EmbeddingServiceTest {
             val failure = ProviderFailure.RejectedByProvider(400, "bad_thing", "input")
             val port = RecordingPort { EmbeddingResult.Failed(failure) }
 
-            assertEquals(EmbeddingOutcome.Rejected(failure), service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST))
+            assertEquals(
+                EmbeddingOutcome.Rejected(failure),
+                service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace),
+            )
         }
 
     @Test
@@ -100,12 +116,13 @@ class EmbeddingServiceTest {
 
             val call =
                 async(start = CoroutineStart.UNDISPATCHED) {
-                    service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST)
+                    service(port).embed(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
                 }
             entered.await()
             call.cancel()
 
             assertThrows<CancellationException> { call.await() }
+            assertEquals(StageResult(Ending.Cancelled), trace.onlyResult())
         }
 
     private companion object {

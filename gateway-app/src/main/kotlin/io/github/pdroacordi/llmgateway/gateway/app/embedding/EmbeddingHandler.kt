@@ -38,7 +38,7 @@ class EmbeddingHandler(
         // A route the filter missed is then a 500, never an anonymous call (ADR-GW-04-009).
         val team = checkNotNull(currentCoroutineContext()[TeamContext]) { "no TeamContext on this request" }.team
         admission.admit(request.exchange(), embedding)
-        return when (val outcome = service.embed(context.requestId, team, embedding)) {
+        return when (val outcome = service.embed(context.requestId, team, embedding, context.trace)) {
             is EmbeddingOutcome.Answered -> ok(outcome)
             is EmbeddingOutcome.Rejected -> throw GatewayErrorException(outcome.error)
             EmbeddingOutcome.Busy -> throw GatewayErrorException(admission.busy)

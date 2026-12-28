@@ -45,38 +45,40 @@ class GatewayErrorWebExceptionHandler(
         exchange: ServerWebExchange,
         ex: Throwable,
     ): Mono<Void> {
-        val requestId = (exchange.attributes[RequestContext.ATTRIBUTE] as? RequestContext)?.requestId ?: ids.next()
-        if (!exchange.response.isCommitted) return writeReply(exchange, requestId, ex)
+        val context =
+            exchange.attributes[RequestContext.ATTRIBUTE] as? RequestContext ?: RequestContext(ids.next(), null)
+        val reply = ex.toGatewayError(exchange.request.method.name()).toReply(context.requestId)
+        context.span?.errorCode = reply.code
+        if (!exchange.response.isCommitted) return writeReply(exchange, context, reply, ex)
 
         // Status and headers are already sent; GW-02 turns stream failures into an SSE error event first.
-        withMdc(requestId) { log.error("Request failed after the response was committed", LoggableFailure.of(ex)) }
-        return Mono.error(CommittedResponseAbort(requestId))
+        withMdc(context) { log.error("Request failed after the response was committed", LoggableFailure.of(ex)) }
+        return Mono.error(CommittedResponseAbort(context.requestId))
     }
 
     private fun writeReply(
         exchange: ServerWebExchange,
-        requestId: RequestId,
+        context: RequestContext,
+        reply: ErrorReply,
         ex: Throwable,
     ): Mono<Void> {
-        val request = exchange.request
-        val reply = ex.toGatewayError(request.method.name()).toReply(requestId)
         val response = exchange.response
-        prepare(response, reply.status, requestId)
+        prepare(response, reply.status, context.requestId)
         reply.headers.forEach { (name, value) -> response.headers.set(name, value) }
         return BodyInserters
             .fromValue(OpenAiErrorEnvelope.of(reply))
-            .insert(response, WriterContext(request))
-            .doOnSuccess { logReply(reply, requestId, ex) }
+            .insert(response, WriterContext(exchange.request))
+            .doOnSuccess { logReply(reply, context, ex) }
             .onErrorResume { failure ->
                 // The helper matches phrases anywhere in a cause chain, so it is asked only about a write that failed,
                 // which confirms something went wrong with the connection
                 // (docs/knowledge/gotchas/spring-disconnected-client-helper-matches-phrases-in-cause-chain.md).
                 if (DisconnectedClientHelper.isClientDisconnectedException(failure)) {
-                    withMdc(requestId) { log.debug("Client disconnected while the error envelope was written") }
+                    withMdc(context) { log.debug("Client disconnected while the error envelope was written") }
                     Mono.empty()
                 } else {
-                    logReply(reply, requestId, ex)
-                    writeFallback(response, requestId, reply, failure)
+                    logReply(reply, context, ex)
+                    writeFallback(response, context, reply, failure)
                 }
             }
     }
@@ -84,11 +86,13 @@ class GatewayErrorWebExceptionHandler(
     // The guarantee "every error is an envelope" must not depend on the codecs.
     private fun writeFallback(
         response: ServerHttpResponse,
-        requestId: RequestId,
+        context: RequestContext,
         reply: ErrorReply,
         failure: Throwable,
     ): Mono<Void> {
-        withMdc(requestId) {
+        val requestId = context.requestId
+        context.span?.errorCode = ErrorCodes.INTERNAL_ERROR
+        withMdc(context) {
             log.error("Writing the error envelope failed; writing the constant 500 body", LoggableFailure.of(failure))
         }
         if (response.isCommitted) return Mono.error(CommittedResponseAbort(requestId))
@@ -110,9 +114,9 @@ class GatewayErrorWebExceptionHandler(
     // 4xx messages are never logged: a decoding error can quote request bytes.
     private fun logReply(
         reply: ErrorReply,
-        requestId: RequestId,
+        context: RequestContext,
         ex: Throwable,
-    ) = withMdc(requestId) {
+    ) = withMdc(context) {
         when {
             reply.status < SERVER_ERROR -> {
                 log.debug("Request rejected with status {} ({})", reply.status, reply.code)
@@ -140,9 +144,12 @@ class GatewayErrorWebExceptionHandler(
 
     // The mapper runs outside the filter's coroutine, so MDCContext does not apply here.
     private fun withMdc(
-        requestId: RequestId,
+        context: RequestContext,
         block: () -> Unit,
-    ) = MDC.putCloseable(GatewayHeaders.MDC_REQUEST_ID, requestId.toString()).use { block() }
+    ) = MDC.putCloseable(GatewayHeaders.MDC_REQUEST_ID, context.requestId.toString()).use {
+        val traceId = context.span?.traceId?.value
+        if (traceId == null) block() else MDC.putCloseable(GatewayHeaders.MDC_TRACE_ID, traceId).use { block() }
+    }
 
     private inner class WriterContext(
         private val request: ServerHttpRequest,

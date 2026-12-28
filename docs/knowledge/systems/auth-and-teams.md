@@ -4,9 +4,9 @@ type: system
 title: Auth and teams: team keys, the admin key, one auth filter, an HMAC-hashed key store with a Caffeine cache
 status: active
 tags: [auth, teams, keys, admin, postgres, r2dbc, flyway, caffeine, security]
-related: [systems/request-context-and-errors, systems/provider-adapters, systems/local-stack, patterns/port-fake-proved-by-a-shared-contract-test, patterns/request-context-coroutine-element, patterns/one-error-funnel, bugs/team-store-timeout-resumes-on-default-executor, bugs/started-test-contexts-dispose-global-reactor-resources, bugs/gw-04-tests-pass-without-the-behaviour-they-name, bugs/unknown-route-message-echoes-the-path-into-the-debug-log, gotchas/spring-jackson-encoder-logs-the-value-at-debug, gotchas/reactor-netty-rejects-control-chars-in-header-values-before-webflux, gotchas/reactor-netty-answers-an-oversized-header-with-an-empty-431, runs/2026-11-04-smoke-teams-and-keys]
+related: [systems/request-context-and-errors, systems/observability, systems/provider-adapters, systems/local-stack, patterns/port-fake-proved-by-a-shared-contract-test, patterns/request-context-coroutine-element, patterns/one-error-funnel, bugs/team-store-timeout-resumes-on-default-executor, bugs/started-test-contexts-dispose-global-reactor-resources, bugs/gw-04-tests-pass-without-the-behaviour-they-name, bugs/unknown-route-message-echoes-the-path-into-the-debug-log, gotchas/spring-jackson-encoder-logs-the-value-at-debug, gotchas/reactor-netty-rejects-control-chars-in-header-values-before-webflux, gotchas/reactor-netty-answers-an-oversized-header-with-an-empty-431, runs/2026-11-04-smoke-teams-and-keys]
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-28
 source_files:
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/team/TeamStorePort.kt
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/team/TeamAuthenticator.kt
@@ -46,7 +46,7 @@ A product team calls `/v1/**` with `Authorization: Bearer llmgw_...`, the header
 
 ## How it works
 
-- **Filter** (`AuthWebFilter.kt:24`, order `HIGHEST_PRECEDENCE + 1`, right after `RequestContextWebFilter`): `/v1/**` goes to `TeamAuthenticator`, `/admin/**` to `OperatorAuthenticator`, anything else straight on. A rejection raises `GatewayErrorException`, so a 401 or 503 reaches the one mapper with an `x-request-id`. The body is never read before auth.
+- **Filter** (`AuthWebFilter.kt:35`, order `HIGHEST_PRECEDENCE + 1`, right after `RequestContextWebFilter`): `/v1/**` goes to `TeamAuthenticator`, `/admin/**` to `OperatorAuthenticator`, anything else straight on. A rejection raises `GatewayErrorException`, so a 401 or 503 reaches the one mapper with an `x-request-id`. The body is never read before auth. `authenticate` and `check` run in an `auth` span, and the team goes on the server span ([observability](observability.md)).
 - **Team on the request** (ADR-022): `withContext(TeamContext(team) + MDCContext(...))` adds a non-null element and MDC `teamId`. `TeamContext` exists only on an authenticated `/v1` request, so its presence is the proof. `ChatHandler` reads it with `checkNotNull`: a `/v1` route the filter missed is a 500, never an anonymous call. Core takes `TeamId` as a parameter and `ChatCall.team` carries it; adapters ignore it.
 - **Parsing** (`BearerCredential.kt:21`): one `Authorization` line, scheme `Bearer` ignoring case. Absent, another scheme or an empty token is `missing_api_key`; more than one line, or a token not matching `TeamKeyFormat`, is `invalid_api_key` with no digest and no store call.
 - **Key format:** `llmgw_` plus 43 characters of unpadded base64url, 256 bits from a dedicated strength-256 DRBG (`AuthConfiguration.kt:22`). No checksum (ADR-GW-04-002). `key_hint` is the first 10 characters, 24 of the 256 bits.
@@ -56,7 +56,7 @@ A product team calls `/v1/**` with `Authorization: Bearer llmgw_...`, the header
 - **Cache** (`CachingTeamStore.kt:30`, `TeamStorePort by delegate`): two Caffeine caches keyed by digest, positive and negative, so random tokens cannot evict good entries. `revokeKey` drops the entry on this replica, `createKey` drops the negative one. A `Failed` result is never cached.
 - **Admin API** (`AdminRoutes`, `AdminHandler`, `AdminRequestReader`, `AdminResponseWriter`): five routes, GW-04 section 4. Unknown body members are refused, because `expire_at` would otherwise create a key that never expires. Keyset paging on UUIDv7 in OpenAI's list shape. `Cache-Control: no-store` on every response, rejections included.
 - **Startup:** `AuthConfiguration.keyHasher` validates both secrets in a bean factory, before the server binds, because Boot's binder may print a value on a constructor failure. Flyway runs `V1` over JDBC, the only JDBC use. `TeamStoreWarmup` then does one lookup, retrying, so a first request pays no class loading.
-- **Boundary:** `TeamStoreConfiguration` is the only `main` code naming `.gateway.infra` (ARCH-12).
+- **Boundary:** `TeamStoreConfiguration` is the only `main` code naming the store's `.gateway.infra` packages (ARCH-12).
 - **Tests:** `InMemoryTeamStore` in `gateway-core`'s `testFixtures`, wired as a scanned `@Primary` fake, keeps `./gradlew test` Docker-free. `TeamStoreContract` runs against both it and real Postgres. `PostgresBackedTest` turns the real store on with `llmgw.test.team-store=postgres`.
 
 ## Failure behaviour

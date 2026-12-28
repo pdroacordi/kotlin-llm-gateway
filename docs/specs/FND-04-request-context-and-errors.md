@@ -554,6 +554,7 @@ The cross-cutting summary is [ADR-015](../DECISIONS.md#adr-015). The reasoning l
 - **Decision:** B. The trace ID is never used as, or derived from, the request ID. A `traceparent` identifies a whole trace, may be client-chosen or restarted (W3C Trace Context §3.2.2.3, §3.4), and spans many requests in an agent run (ADR-011). OBS-01 records the request ID on the server span as `http.response.header.x-request-id`.
 - **Consequences:** `suspend` handlers and code they call read `currentCoroutineContext()[RequestContext]`. MDC is correct in coroutine code and in the mapper, but not in Reactor callbacks of future adapters until OBS-01 adds context propagation (noted for OBS-01). Functional `coRouter` endpoints, if GW-01 chooses them, must be checked for the same attribute-based propagation (unverified here). Buys: core stays explicit and pure; one cheap filter gives every log line the ID.
 - **Date:** 2026-11-03
+- **Revision (2026-12-28):** OBS-01 does not bring Micrometer context propagation. The trace is passed as a parameter, as `RequestId` is, and `traceId` joins the MDC map this filter builds. Reactor callbacks keep no MDC. Reasoning in [OBS-01](OBS-01-tracing.md), ADR-OBS-01-001.
 
 ### ADR-FND-04-004: Error model in core and how far FND-04 goes
 - **Context:**

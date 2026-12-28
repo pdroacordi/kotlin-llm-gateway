@@ -161,10 +161,30 @@ class StartupFailureTest {
     fun `the local profile past loopback stops the app`() {
         val failure =
             assertThrows<Throwable> {
-                isolatedGateway().profiles("local").run("--server.port=0", "--server.address=0.0.0.0").close()
+                isolatedGateway()
+                    .profiles("local")
+                    .run("--server.port=0", "--server.address=0.0.0.0", NO_EXPORT)
+                    .close()
             }
 
         assertTrue("llmgw.auth.hmac-secret" in failure.chain()) { failure.chain() }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "otlp-endpoint, http://$CANARY@127.0.0.1:4318/v1/traces",
+        "sampling-ratio, 1.1",
+        "export-timeout, 0s",
+        "shutdown-timeout, 31s",
+    )
+    fun `a bad tracing property stops the app, naming only the property`(
+        name: String,
+        value: String,
+    ) {
+        val failure = start("--llmgw.tracing.$name=$value")
+
+        assertTrue("llmgw.tracing.$name" in failure.chain()) { failure.chain() }
+        assertFalse(CANARY in failure.chain()) { failure.chain() }
     }
 
     @Test
@@ -185,12 +205,15 @@ class StartupFailureTest {
         val context =
             isolatedGateway()
                 .profiles("local")
-                .run("--server.port=0")
+                .run("--server.port=0", NO_EXPORT)
 
         context.use { assertTrue(it.isRunning) }
     }
 
     private companion object {
+        // The local profile exports to the dev collector, which a test must not reach.
+        const val NO_EXPORT = "--llmgw.tracing.otlp-endpoint="
+
         // A few reads of 1 s each. A hang past this is a missing timeout.
         const val HUNG_START_LIMIT_SECONDS = 20L
         const val CANARY = "sk-canary-key"

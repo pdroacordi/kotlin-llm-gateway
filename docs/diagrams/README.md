@@ -20,3 +20,4 @@ Mermaid inside Markdown, one diagram per file. GitHub renders them; there is no 
 | [sequence-anthropic-stream](sequence-anthropic-stream.md) | A stream through the Anthropic adapter, with the first chunk held | 2026-11-04 (built) |
 | [sequence-agent-run](sequence-agent-run.md) | An agent run with tool calls, persisted step by step | 2026-11-03 (target) |
 | [er-teams-and-keys](er-teams-and-keys.md) | The `teams` and `team_keys` tables | 2026-11-04 (built) |
+| [er-prices](er-prices.md) | The `model_prices` table | 2026-12-28 (built) |

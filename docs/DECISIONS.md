@@ -537,6 +537,7 @@ Full options and reasoning in [GW-03](specs/GW-03-anthropic-adapter.md), ADR-GW-
 - COST-01 prices from one meaning of `inputTokens`, and needs the extension count for cache writes.
 - AGT-02 echoes assistant messages whole; a client that rebuilds them from typed fields loses `llmgw`.
 - `llmgw` never reaches OpenAI: `OpenAiRequestWriter` drops it at the top level of the request and from each message. On the Anthropic path a message's `llmgw` is translated, and a top-level `llmgw` has no rule, so it is a 400 `unsupported_parameter` with no upstream call.
+- 2026-12-28 (COST-01): cache writes are typed in `Usage.billing`, with their lifetime split; the `cache_creation_input_tokens` extra stays for clients (ADR-COST-01-004).
 
 <a id="adr-021"></a>
 ## ADR-021: Persistence: R2DBC with `DatabaseClient`, Flyway over JDBC
@@ -625,6 +626,38 @@ For the provider side: send `traceparent`, or send nothing.
 - A new stage adds a `Stage` variant and its mapping branch; the build fails without the branch.
 - An agent run and its gateway calls are separate traces joined by links. A link points from the gateway to the run, so going the other way needs the run ID on the gateway's span or a search. If AGT-08 needs one tree, it revises this ADR with a way to trust that caller, for example a property of its team key.
 - The trace ID is in the log beside the request ID, which stays the ID a client quotes (ADR-015).
+
+---
+
+<a id="adr-024"></a>
+## ADR-024: Money and pricing contract
+
+- **Status:** Accepted
+- **Date:** 2026-12-28
+
+### Context
+COST-02, COST-03, RTE-03, RTE-04, AGT-08 and CLI-03 all read prices or costs. Each needs one answer to: the unit of money, what a call without a price costs, which price applies, and what usage must say for a price to be right. Any model name passes through the gateway, so a missing price is ordinary.
+
+### Options
+Full options and reasoning in [COST-01](specs/COST-01-price-catalog.md), ADR-COST-01-001 to -008. In short:
+- Unit: nano-USD; `BigDecimal`; pico-USD in a `Long`.
+- No price: cost 0; a nullable cost; a sealed result with a reason.
+- Key: a pattern or a name without its date; exact provider and model; the same plus the tier and input size that change the rate.
+- Request time: a clock read at the end of the call; a new field; the instant in the request ID.
+
+### Decision
+- **Unit:** integer pico-USD, for rates per token and for costs. Rates equal micro-USD per million tokens. Over HTTP a rate is a decimal string in USD per million tokens, never a JSON number. Nothing rounds before display.
+- **Unpriced:** a call the catalog cannot price correctly is `CallCost.Unpriced(reason)`, never 0. Pricing returns a value for every usage and never fails an answer.
+- **Which price:** the row in effect at request time for the exact provider and model of the `Deployment`, the tier the provider reports it served, and the call's input size. Request time is `RequestId.receivedAt`.
+- **Catalog:** append-only rows with a start; a correction is a new row, and no start lies in the past. No vendor price ships in the repository.
+- **Usage:** `Usage.billing` holds what a price depends on beyond the three counts. An adapter that cannot tell reports "unknown", not a guess.
+
+### Consequences
+- A sum of costs must state how many calls it leaves out, and COST-03 decides how a budget treats them.
+- A new adapter fills in `Usage.billing`, or its cache writes and tiers are charged as plain standard input.
+- Sums over calls are computed in Postgres `numeric`: a `Long` holds 9.2 million USD in pico-USD.
+- The ledger can point at one price row, whose rates never change.
+- Pricing reads an in-memory snapshot, so it works where nothing may suspend, and another replica can use an old price for up to `llmgw.prices.refresh-interval` after an unscheduled change.
 
 ---
 

@@ -71,6 +71,17 @@ class OpenAiResponseReaderTest {
     }
 
     @Test
+    fun `a completion's served tier reaches the billing detail, and stays in extras`() {
+        val body = GOLDEN.replace(""""service_tier":"default"""", """"service_tier":"flex"""")
+
+        val result = readable(body)
+
+        val billing = checkNotNull(result.usage).billing
+        assertEquals("flex", billing.tier.value)
+        assertEquals(JsonValue.Text("flex"), result.completion.extras.members["service_tier"])
+    }
+
+    @Test
     fun `a valid cached_tokens is read`() {
         val body = GOLDEN.replace(""""cached_tokens":0""", """"cached_tokens":9""")
 

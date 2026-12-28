@@ -22,7 +22,7 @@ class TeamStoreWarmup(
     private val deadline: Duration,
 ) : SmartInitializingSingleton {
     override fun afterSingletonsInstantiated() {
-        // The one runBlocking in main, a startup-only exception: the server must not bind before this ends (GW-04 Log).
+        // Startup only, as in PriceCatalogRefresher: the server must not bind before this ends (GW-04 Log).
         runBlocking { warm() }
     }
 

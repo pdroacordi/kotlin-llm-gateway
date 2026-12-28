@@ -60,11 +60,6 @@ class V1MigrationIntegrationTest {
         assertEquals(0, TestPostgres.migrate(DATABASE).migrationsExecuted)
     }
 
-    @Test
-    fun `there is exactly one migration, V1`() {
-        assertEquals(setOf("1"), strings("SELECT version FROM flyway_schema_history WHERE version IS NOT NULL"))
-    }
-
     private companion object {
         val DATABASE = SharedPostgres.database("v1_migration").also { TestPostgres.migrate(it) }
     }

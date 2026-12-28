@@ -16,7 +16,13 @@ import java.util.concurrent.atomic.AtomicInteger
  * `@DynamicPropertySource`, because a superclass's dynamic property always wins
  * (docs/knowledge/gotchas/dynamic-property-source-superclass-registers-last.md).
  */
-@TestPropertySource(properties = ["llmgw.test.team-store=postgres", "spring.flyway.enabled=true"])
+@TestPropertySource(
+    properties = [
+        "llmgw.test.team-store=postgres",
+        "llmgw.test.price-store=postgres",
+        "spring.flyway.enabled=true",
+    ],
+)
 open class PostgresBackedTest : MockBackedTest() {
     protected val admin: WebTestClient by lazy {
         gateway

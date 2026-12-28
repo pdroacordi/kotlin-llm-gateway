@@ -236,6 +236,11 @@ class AdminRouteTest(
     }
 
     @Test
+    fun `a bad name is reported before a bad expires_at`() {
+        post("$TEAMS/${team()}/keys", """{"name":5,"expires_at":"x"}""").error(400, "invalid_request", "name")
+    }
+
+    @Test
     fun `a null expires_at is no expiry`() {
         val key = post("$TEAMS/${team()}/keys", """{"name":"a","expires_at":null}""").json(201)
 

@@ -25,7 +25,7 @@ object AdminRoutes {
             path(REVOKE) { request -> notAllowed(request, HttpMethod.POST) }
         }
 
-    private fun notAllowed(
+    fun notAllowed(
         request: ServerRequest,
         vararg allowed: HttpMethod,
     ): ServerResponse = throw MethodNotAllowedException(request.method(), allowed.toSet())

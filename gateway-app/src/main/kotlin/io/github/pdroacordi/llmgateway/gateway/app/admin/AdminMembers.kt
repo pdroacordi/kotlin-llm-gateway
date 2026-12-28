@@ -1,0 +1,42 @@
+package io.github.pdroacordi.llmgateway.gateway.app.admin
+
+import io.github.pdroacordi.llmgateway.gateway.app.error.GatewayErrorException
+import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
+import io.github.pdroacordi.llmgateway.gateway.core.team.StoreResult
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
+
+// What the readers and handlers of /admin/v1 share. No failure quotes a value.
+
+// ISO_OFFSET_DATE_TIME alone also takes a time with no seconds, which RFC 3339 does not.
+private val RFC_3339 = Regex("""\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})""")
+
+// A typo of an optional member would otherwise take its default in silence (ADR-GW-04-007).
+internal fun ObjectNode.refuseOtherMembers(allowed: Set<String>) {
+    if (!allowed.containsAll(propertyNames())) {
+        throw GatewayErrorException(GatewayError.InvalidRequest.unknownMember)
+    }
+}
+
+/** Null when absent or JSON null; [invalid] when it is anything but an RFC 3339 string. */
+internal fun JsonNode?.instantOrNull(invalid: GatewayError): Instant? {
+    if (this == null || isNull) return null
+    val text = takeIf { it.isString }?.stringValue()?.takeIf { RFC_3339.matches(it) }
+    return text?.let(::parsedOrNull) ?: throw GatewayErrorException(invalid)
+}
+
+private fun parsedOrNull(text: String): Instant? =
+    try {
+        OffsetDateTime.parse(text).toInstant()
+    } catch (_: DateTimeParseException) {
+        null
+    }
+
+internal fun <T> StoreResult<T>.orThrow(): T =
+    when (this) {
+        is StoreResult.Ok -> value
+        is StoreResult.Failed -> throw GatewayErrorException(error)
+    }

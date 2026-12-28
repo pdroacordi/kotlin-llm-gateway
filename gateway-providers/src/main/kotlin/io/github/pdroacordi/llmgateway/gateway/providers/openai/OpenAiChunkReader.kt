@@ -5,6 +5,7 @@ import io.github.pdroacordi.llmgateway.gateway.core.chat.ChunkChoice
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChunkDelta
 import io.github.pdroacordi.llmgateway.gateway.core.chat.FinishReason
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ModelName
+import io.github.pdroacordi.llmgateway.gateway.core.chat.ServiceTier
 import io.github.pdroacordi.llmgateway.gateway.providers.json.extrasExcept
 import io.github.pdroacordi.llmgateway.gateway.providers.json.readTreeOrNull
 import io.github.pdroacordi.llmgateway.gateway.providers.upstream.ProviderErrorFields
@@ -14,6 +15,8 @@ import tools.jackson.databind.ObjectReader
 internal sealed interface ChunkRead {
     data class Read(
         val chunk: ChatChunk,
+        /** The last tier the stream reported, this chunk included; null for none so far. */
+        val tier: ServiceTier?,
     ) : ChunkRead
 
     /** The provider's `message` is never read (ADR-GW-01-005). */
@@ -31,17 +34,29 @@ internal sealed interface ChunkRead {
 internal class OpenAiChunkReader(
     private val trees: ObjectReader,
 ) {
-    fun read(data: ByteArray): ChunkRead {
+    /** [tierSoFar] is the stream's, held by the caller: this reader is shared by every stream. */
+    fun read(
+        data: ByteArray,
+        tierSoFar: ServiceTier? = null,
+    ): ChunkRead {
         val tree = trees.readTreeOrNull(data)?.takeIf { it.isObject }
         val error = tree?.get("error")?.takeUnless { it.isNull }
         return when {
             tree == null -> ChunkRead.Unreadable
             error != null -> ChunkRead.InBandError(ProviderErrorFields.of(error))
-            else -> chunk(tree)?.let(ChunkRead::Read) ?: ChunkRead.Unreadable
+            else -> read(tree, OpenAiUsageReader.tier(tree) ?: tierSoFar)
         }
     }
 
-    private fun chunk(tree: JsonNode): ChatChunk? {
+    private fun read(
+        tree: JsonNode,
+        tier: ServiceTier?,
+    ): ChunkRead = chunk(tree, tier)?.let { ChunkRead.Read(it, tier) } ?: ChunkRead.Unreadable
+
+    private fun chunk(
+        tree: JsonNode,
+        tier: ServiceTier?,
+    ): ChatChunk? {
         val id = tree.get("id")?.takeIf { it.isString }?.stringValue()
         val created = tree.get("created")?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.longValue()
         val model =
@@ -61,7 +76,7 @@ internal class OpenAiChunkReader(
             }
 
             else -> {
-                val usage = OpenAiUsageReader.read(tree.get("usage"))
+                val usage = OpenAiUsageReader.read(tree, tier)
                 ChatChunk(id, created, ModelName(model), choices, usage, tree.extrasExcept(CHUNK_MEMBERS))
             }
         }

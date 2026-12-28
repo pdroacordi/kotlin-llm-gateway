@@ -79,6 +79,13 @@ llmgw:
       negative-ttl: 5s
       # Entries.
       negative-max-size: 10000
+  prices:
+    # One store operation, acquire and query together. Positive, at most 10s.
+    store-timeout: 1s
+    # How long a price added on one replica can take to reach another. Positive, at most 5m (ADR-COST-01-007).
+    refresh-interval: 30s
+    # The first load, attempts included; the start goes on without prices after it. Positive, at most 2m.
+    startup-timeout: 10s
   providers:
     # Where a model no prefix claims goes; must be enabled. RTE-01 replaces this.
     default-provider: openai

@@ -38,9 +38,11 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Model prefix | A configured model-name prefix that sends a model to a provider until RTE-01 replaces it (`claude-`, `mock-claude`). | `ModelPrefix`, `PrefixModelResolver` |
 | Model resolver | Maps the model a client sent to a deployment: by model prefix, else the default provider, until RTE-01. | `ModelResolver` |
 | Overloaded | The gateway refused work it could not take: budget full, lane full at the parse or closed, the pool's pending queue full. No provider failed, so it is no `ProviderFailure`. | `GatewayError.Overloaded`, `EmbeddingResult.Busy` |
+| Pico-USD | 10^-12 USD, the integer unit of rates per token and of costs. A rate in pico-USD per token equals micro-USD per million tokens. | `RatePerToken.picoUsd`, `Cost.picoUsd` |
 | Piece | One unit of a mock provider stream, the one `perTokenMs` and `afterPieces` count: one or more frames, each flushed alone. | `Piece` |
 | Plan part | One part of the mock provider's planned reply, rendered per provider: thinking, text or a tool call. | `PlanPart`, `CompletionPlan` |
-| Price catalog | Per-model prices for input, output and cached-input tokens, with effective dates. | `PriceCatalog` |
+| Price catalog | Every price row, append-only: rates for input, output, cache reads and cache writes per provider, model, price tier and input-size band, each from its start on. Read from an in-memory snapshot. | `PriceCatalog`, `PriceBook`, `ModelPrice` |
+| Price tier | The service level the provider reports it served, which can differ from the one asked for and is part of a price's key. `standard` is the base; Anthropic's joins tier, speed and geography, such as `fast+geo-us`. | `ServiceTier`, `BillingDetail.tier` |
 | Provider | An upstream LLM API vendor (OpenAI, Anthropic, a local server). | `Provider` |
 | Provider failure | The sealed failures a provider call can end in, each one error row. | `ProviderFailure` |
 | Provider key | The credential an adapter presents to a provider, from the environment. | `ApiKey` |
@@ -78,6 +80,7 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Tool call characters | The characters of `function.name` and `function.arguments` in a `tool_calls` member, read from `extras` and counted as output in a usage estimate. | `toolCallCharacters` |
 | Trace ID | The W3C ID of a request's trace, 32 hex digits, always the gateway's own; in the log beside the request ID and never a substitute for it. A caller's `traceparent` is only a link. | `TraceId`, MDC `traceId` |
 | TTFT | Time to first token: from the start of the stream's handling, after the body is read, to the first streamed chunk of any kind. Not time to first chunk. | `ttftMs` in the end-of-stream line, until OBS-02's `ttft` metric |
-| Usage | Provider-reported token counts (input, output, cached input), or an estimate flagged as such; `estimated` when the provider omitted it. | `Usage` |
+| Unpriced call | A call the catalog cannot price correctly, with the reason. Not a cost of 0, which only an explicit rate of 0 gives. | `CallCost.Unpriced`, `UnpricedReason` |
+| Usage | Provider-reported token counts (input, output, cached input), or an estimate flagged as such; `estimated` when the provider omitted it. What else a price depends on (cache writes, audio, tier) is in `billing`. | `Usage`, `BillingDetail` |
 | Usage event | The message emitted once per call with team, model, usage and cost, keyed by request ID. | `UsageEvent` |
 | Workflow | A declared orchestration of agents: sequential, parallel fan-out and fan-in, or supervisor. | `Workflow` |

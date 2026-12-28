@@ -1,6 +1,7 @@
 package io.github.pdroacordi.llmgateway.gateway.providers.openai
 
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderStreamEvent
+import io.github.pdroacordi.llmgateway.gateway.core.chat.ServiceTier
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
 import io.github.pdroacordi.llmgateway.gateway.providers.sse.SseEvent
 import io.github.pdroacordi.llmgateway.gateway.providers.upstream.Decoded
@@ -13,6 +14,7 @@ internal class OpenAiStreamDecoder(
     private val classifier: OpenAiFailureClassifier,
 ) : StreamDecoder {
     private var finishSeen = false
+    private var tier: ServiceTier? = null
 
     @Volatile
     override var errorFields: ProviderErrorFields? = null
@@ -33,8 +35,9 @@ internal class OpenAiStreamDecoder(
         }
 
     private fun read(data: ByteArray): Decoded =
-        when (val read = reader.read(data)) {
+        when (val read = reader.read(data, tier)) {
             is ChunkRead.Read -> {
+                tier = read.tier
                 finishSeen = finishSeen || read.chunk.choices.any { it.finishReason != null }
                 Decoded.Open(listOf(ProviderStreamEvent.Chunk(read.chunk)))
             }

@@ -14,7 +14,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
-// One case per row of FND-04 section 4, "Implemented by FND-04", of GW-01, GW-04 and GW-05 section 4.
+// One case per row of FND-04 section 4, "Implemented by FND-04", of GW-01, GW-04, GW-05 and COST-01 section 4.
 class ErrorReplyTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
@@ -432,6 +432,16 @@ class ErrorReplyTest {
                         SERVER,
                         null,
                         "team_store_unavailable",
+                    ),
+                ),
+                Arguments.of(
+                    named("price store unavailable", PriceStoreUnavailable),
+                    ErrorReply(
+                        503,
+                        "The gateway cannot reach its price store. $REPORT",
+                        SERVER,
+                        null,
+                        "price_store_unavailable",
                     ),
                 ),
                 Arguments.of(

@@ -180,6 +180,21 @@ class BlockHoundIntegrationTest(
     }
 
     @Test
+    fun `both price routes pass BlockHound, from the first request on`() {
+        val statuses =
+            Flux
+                .range(0, PRICE_CALLS)
+                .flatMap({ addPrice(it).concatWith(listPrices()) }, CONCURRENCY)
+                .map { it.statusCode.value() }
+                .collectList()
+                .block(BLOCK_LIMIT)
+                .orEmpty()
+
+        assertEquals(2 * PRICE_CALLS, statuses.size)
+        assertEquals(setOf(200, 201), statuses.toSet())
+    }
+
+    @Test
     fun `2000 streams over real sockets at concurrency 32 pass BlockHound, from the first request on`() {
         provider.reset()
 
@@ -273,6 +288,24 @@ class BlockHoundIntegrationTest(
             .bodyValue("""{"model":"mock-embedding","input":["Hi",""],"dimensions":3}""")
             .exchangeToMono { it.toBodilessEntity() }
 
+    private fun addPrice(number: Int): Mono<ResponseEntity<Void>> {
+        val rates = """{"input":"3","output":"15"}"""
+        return client
+            .post()
+            .uri("/admin/v1/prices")
+            .headers { it.set("Authorization", TestKeys.ADMIN_BEARER) }
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"provider":"openai","model":"mock-$number","usd_per_million_tokens":$rates}""")
+            .exchangeToMono { it.toBodilessEntity() }
+    }
+
+    private fun listPrices(): Mono<ResponseEntity<Void>> =
+        client
+            .get()
+            .uri("/admin/v1/prices")
+            .headers { it.set("Authorization", TestKeys.ADMIN_BEARER) }
+            .exchangeToMono { it.toBodilessEntity() }
+
     private fun get(path: String): Mono<ResponseEntity<Void>> =
         client
             .get()
@@ -281,6 +314,7 @@ class BlockHoundIntegrationTest(
 
     private companion object {
         const val REQUESTS = 2000
+        const val PRICE_CALLS = 200
         const val CONCURRENCY = 32
         const val CANCELLED = 200
         val BLOCK_LIMIT: Duration = Duration.ofMinutes(2)

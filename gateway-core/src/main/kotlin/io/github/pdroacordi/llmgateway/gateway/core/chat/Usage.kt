@@ -15,7 +15,7 @@ value class TokenCount(
 
 /**
  * [cachedInputTokens] is a subset of [inputTokens]; [extras] holds provider detail objects in the OpenAI shape.
- * [estimated] is true when the provider omitted usage (ADR-GW-01-011).
+ * [estimated] is true when the provider omitted usage (ADR-GW-01-011). [billing] is for pricing, never for a reply.
  */
 data class Usage(
     val inputTokens: TokenCount,
@@ -23,6 +23,7 @@ data class Usage(
     val cachedInputTokens: TokenCount? = null,
     val estimated: Boolean = false,
     val extras: JsonValue.Object = JsonValue.Object.EMPTY,
+    val billing: BillingDetail = BillingDetail(),
 ) {
     val totalTokens: TokenCount get() = inputTokens + outputTokens
 

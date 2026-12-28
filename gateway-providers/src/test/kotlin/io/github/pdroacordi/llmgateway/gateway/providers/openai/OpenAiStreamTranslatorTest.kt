@@ -23,6 +23,8 @@ class OpenAiStreamTranslatorTest {
 
     private fun event(json: String): String = "data: $json\n\n"
 
+    private fun tier(json: String): String = ""","service_tier":$json"""
+
     private fun failed(failure: ProviderFailure) = listOf(ProviderStreamEvent.Failed(failure))
 
     private fun assertEndsWithNothingMore() {
@@ -45,6 +47,34 @@ class OpenAiStreamTranslatorTest {
         )
         assertFalse(translator.ended)
         assertFalse(translator.draining)
+    }
+
+    private fun OpenAiStreamTranslator.tierAfter(vararg chunks: String): String =
+        chunks
+            .flatMap { feed(event("""{"id":"c","created":1,"model":"m","choices":[]$it}""").encodeToByteArray()) }
+            .firstNotNullOf { (it as ProviderStreamEvent.Chunk).chunk.usage }
+            .billing.tier.value
+
+    @Test
+    fun `a usage chunk with no tier takes the last one the stream reported`() {
+        assertEquals("priority", translator.tierAfter(tier("\"flex\""), tier("\"priority\""), "", USAGE))
+        assertEquals("priority", translator.tierAfter(USAGE + tier("null")))
+    }
+
+    @Test
+    fun `the usage chunk's own tier wins, the base one too`() {
+        assertEquals("flex", translator.tierAfter(tier("\"priority\""), USAGE + tier("\"flex\"")))
+        assertEquals("standard", translator.tierAfter(USAGE + tier("\"default\"")))
+    }
+
+    @Test
+    fun `a stream with no tier is standard, whatever another stream of the same reader reported`() {
+        val reader = OpenAiChunkReader(trees)
+        val other = OpenAiStreamTranslator(reader, OpenAiFailureClassifier(trees), LIMIT)
+        val stream = OpenAiStreamTranslator(reader, OpenAiFailureClassifier(trees), LIMIT)
+
+        assertEquals("priority", other.tierAfter(tier("\"priority\""), USAGE))
+        assertEquals("standard", stream.tierAfter("", USAGE))
     }
 
     @ParameterizedTest
@@ -231,6 +261,7 @@ class OpenAiStreamTranslatorTest {
     }
 
     private companion object {
+        const val USAGE = ""","usage":{"prompt_tokens":1,"completion_tokens":1}"""
         const val LIMIT = 1024
         const val RACE_ROUNDS = 20_000
         const val RACE_WAIT_S = 5L

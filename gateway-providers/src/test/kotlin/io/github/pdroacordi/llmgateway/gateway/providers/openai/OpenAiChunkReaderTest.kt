@@ -73,6 +73,21 @@ class OpenAiChunkReaderTest {
     }
 
     @Test
+    fun `a usage chunk's tier and cache writes reach the billing detail, and the tier stays in extras`() {
+        val chunk =
+            chunk(
+                """{"id":"c","created":1,"model":"m","choices":[],"service_tier":"priority",
+                   "usage":{"prompt_tokens":14,"completion_tokens":2,
+                   "prompt_tokens_details":{"cache_write_tokens":5}}}""",
+            )
+
+        val billing = checkNotNull(chunk.usage).billing
+        assertEquals("priority", billing.tier.value)
+        assertEquals(TokenCount(5), billing.cacheWriteTokens)
+        assertEquals(JsonValue.Text("priority"), chunk.extras.members["service_tier"])
+    }
+
+    @Test
     fun `usage null, absent and unreadable give no usage and never sit in extras`() {
         val base = """"id":"c","created":1,"model":"m","choices":[]"""
 

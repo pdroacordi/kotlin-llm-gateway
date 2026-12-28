@@ -47,6 +47,7 @@ object ErrorCodes {
     const val MISSING_API_KEY = "missing_api_key"
     const val INVALID_API_KEY = "invalid_api_key"
     const val TEAM_STORE_UNAVAILABLE = "team_store_unavailable"
+    const val PRICE_STORE_UNAVAILABLE = "price_store_unavailable"
     const val TEAM_NOT_FOUND = "team_not_found"
     const val KEY_NOT_FOUND = "key_not_found"
     const val TEAM_NAME_TAKEN = "team_name_taken"
@@ -127,6 +128,12 @@ private val STORE_UNAVAILABLE =
         "The gateway cannot reach its team store.",
         ErrorCodes.TEAM_STORE_UNAVAILABLE,
     )
+private val PRICE_STORE_UNAVAILABLE =
+    ServerFailureRow(
+        HttpStatuses.SERVICE_UNAVAILABLE,
+        "The gateway cannot reach its price store.",
+        ErrorCodes.PRICE_STORE_UNAVAILABLE,
+    )
 private val OVERLOADED =
     ServerFailureRow(
         HttpStatuses.SERVICE_UNAVAILABLE,
@@ -141,7 +148,8 @@ private val UNREADABLE =
     )
 
 /**
- * The FND-04, GW-01, GW-04 and GW-05 section 4 tables. Exhaustive, so a new variant does not compile without its row.
+ * The section 4 tables of FND-04, GW-01, GW-04, GW-05 and COST-01. Exhaustive, so a new variant does not compile
+ * without its row.
  */
 fun GatewayError.toReply(requestId: RequestId): ErrorReply =
     when (this) {
@@ -204,6 +212,10 @@ fun GatewayError.toReply(requestId: RequestId): ErrorReply =
 
         is TeamStoreFailure -> {
             teamStoreReply(this, requestId)
+        }
+
+        PriceStoreUnavailable -> {
+            PRICE_STORE_UNAVAILABLE.reply(requestId)
         }
 
         is ProviderFailure -> {

@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.app.admin
 
+import io.github.pdroacordi.llmgateway.gateway.core.cost.PriceAdminService
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamAdminService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -14,6 +15,15 @@ class AdminConfiguration {
         service: TeamAdminService,
         mapper: JsonMapper,
     ): AdminHandler = AdminHandler(service, mapper)
+
+    @Bean
+    fun priceHandler(
+        service: PriceAdminService,
+        mapper: JsonMapper,
+    ): PriceHandler = PriceHandler(service, mapper)
+
+    @Bean
+    fun priceRoutes(handler: PriceHandler): RouterFunction<ServerResponse> = PriceRoutes.routes(handler)
 
     @Bean
     fun adminRoutes(handler: AdminHandler): RouterFunction<ServerResponse> = AdminRoutes.routes(handler)

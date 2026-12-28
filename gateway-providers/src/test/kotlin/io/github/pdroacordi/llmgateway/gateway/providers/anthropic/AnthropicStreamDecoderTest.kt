@@ -99,6 +99,40 @@ class AnthropicStreamDecoderTest {
     }
 
     @Test
+    fun `message_start's cache split and tier hold when message_delta omits them`() {
+        val start =
+            event(
+                "message_start",
+                """{"type":"message_start","message":{"id":"msg_1","model":"claude-x","content":[],"usage":{
+                "input_tokens":10,"cache_creation_input_tokens":5,"output_tokens":1,"service_tier":"priority",
+                "cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3}}}}""".replace("\n", ""),
+            )
+
+        val usage = checkNotNull(feed(start, text("Hi"), delta("end_turn", 5), STOP).chunks().last().usage)
+
+        assertEquals(TokenCount(5), usage.billing.cacheWriteTokens)
+        assertEquals(TokenCount(3), usage.billing.longCacheWriteTokens)
+        assertEquals("priority", usage.billing.tier.value)
+    }
+
+    @Test
+    fun `a split in message_start with no total anywhere is the stream's writes`() {
+        val start =
+            event(
+                "message_start",
+                """{"type":"message_start","message":{"id":"msg_1","model":"claude-x","content":[],"usage":{
+                "input_tokens":10,"output_tokens":1,
+                "cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3}}}}""".replace("\n", ""),
+            )
+
+        val usage = checkNotNull(feed(start, text("Hi"), delta("end_turn", 5), STOP).chunks().last().usage)
+
+        assertEquals(TokenCount(15), usage.inputTokens)
+        assertEquals(TokenCount(5), usage.billing.cacheWriteTokens)
+        assertEquals(TokenCount(3), usage.billing.longCacheWriteTokens)
+    }
+
+    @Test
     fun `every chunk has one id, one created and the model, and each choice has logprobs`() {
         val chunks = feed(START, text("a"), text("b"), delta("end_turn", 1), STOP).chunks()
 

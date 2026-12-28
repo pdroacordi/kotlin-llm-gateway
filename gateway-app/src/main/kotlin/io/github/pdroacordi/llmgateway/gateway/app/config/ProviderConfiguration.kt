@@ -117,8 +117,8 @@ class ProviderConfiguration {
     }
 
     private companion object {
-        const val OPENAI = "openai"
-        const val ANTHROPIC = "anthropic"
+        const val OPENAI = ProviderNames.OPENAI
+        const val ANTHROPIC = ProviderNames.ANTHROPIC
 
         // Only refusals run here, and the budget bounds the bodies that wait.
         const val EDGE_LANE_QUEUE = 256

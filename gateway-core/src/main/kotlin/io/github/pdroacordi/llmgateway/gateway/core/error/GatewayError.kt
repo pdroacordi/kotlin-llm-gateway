@@ -76,11 +76,61 @@ sealed interface GatewayError {
                     ErrorCodes.INVALID_REQUEST,
                     "expires_at",
                 )
+            val providerInvalid =
+                InvalidRequest(
+                    "'provider' must be a provider this gateway has an adapter for.",
+                    ErrorCodes.INVALID_REQUEST,
+                    "provider",
+                )
+            val priceModelInvalid =
+                InvalidRequest(
+                    "'model' must be 1 to 256 visible ASCII characters with no spaces.",
+                    ErrorCodes.INVALID_REQUEST,
+                    "model",
+                )
+            val serviceTierInvalid =
+                InvalidRequest(
+                    "'service_tier' must be 1 to 64 of a-z, 0-9, '_', '.', '+', '-', starting with a letter or digit.",
+                    ErrorCodes.INVALID_REQUEST,
+                    "service_tier",
+                )
+            val serviceTierNotBilled =
+                InvalidRequest(
+                    "'service_tier' must be a tier calls are billed at; the base tier is 'standard'.",
+                    ErrorCodes.INVALID_REQUEST,
+                    "service_tier",
+                )
+            val aboveInputTokensInvalid =
+                InvalidRequest(
+                    "'above_input_tokens' must be an integer from 0 to 1000000000.",
+                    ErrorCodes.INVALID_REQUEST,
+                    "above_input_tokens",
+                )
+            val effectiveFromInvalid =
+                InvalidRequest(
+                    "'effective_from' must be null or an RFC 3339 time not before now.",
+                    ErrorCodes.INVALID_REQUEST,
+                    "effective_from",
+                )
+            val ratesRequired =
+                InvalidRequest(
+                    "'usd_per_million_tokens' is required and must be an object.",
+                    ErrorCodes.INVALID_REQUEST,
+                    "usd_per_million_tokens",
+                )
             val unknownMember =
                 InvalidRequest("The body has a member this endpoint does not accept.", ErrorCodes.INVALID_REQUEST)
             val limitInvalid =
                 InvalidRequest("'limit' must be an integer from 1 to 100.", ErrorCodes.INVALID_REQUEST, "limit")
             val afterInvalid = InvalidRequest("'after' must be a UUID.", ErrorCodes.INVALID_REQUEST, "after")
+
+            /** [name] is a member this API defines, never a client's text. */
+            fun rateInvalid(name: String): InvalidRequest =
+                InvalidRequest(
+                    "'$name' must be a string holding a plain decimal below 1000000 with at most 6 decimals.",
+                    ErrorCodes.INVALID_REQUEST,
+                    "usd_per_million_tokens.$name",
+                )
 
             fun messageNotObject(index: Int): InvalidRequest =
                 InvalidRequest("Each message must be a JSON object.", ErrorCodes.INVALID_REQUEST, "messages[$index]")
@@ -190,3 +240,6 @@ sealed interface TeamStoreFailure : GatewayError {
 
     data object KeyNameTaken : TeamStoreFailure
 }
+
+/** The price store is down, slow or out of connections. */
+data object PriceStoreUnavailable : GatewayError

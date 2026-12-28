@@ -17,7 +17,7 @@ internal class OpenAiResponseReader(
 ) {
     fun read(body: ByteArray): ProviderResult.Completed? =
         trees.readTreeOrNull(body)?.let { tree ->
-            completion(tree)?.let { ProviderResult.Completed(it, OpenAiUsageReader.read(tree.get("usage"))) }
+            completion(tree)?.let { ProviderResult.Completed(it, OpenAiUsageReader.read(tree)) }
         }
 
     private fun completion(tree: JsonNode): ChatCompletion? {

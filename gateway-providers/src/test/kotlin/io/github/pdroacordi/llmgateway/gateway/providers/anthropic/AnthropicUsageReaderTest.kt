@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.providers.anthropic
 
+import io.github.pdroacordi.llmgateway.gateway.core.chat.BillingDetail
 import io.github.pdroacordi.llmgateway.gateway.core.chat.TokenCount
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Usage
 import io.github.pdroacordi.llmgateway.gateway.core.json.JsonValue
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import tools.jackson.databind.json.JsonMapper
 
@@ -116,6 +118,92 @@ class AnthropicUsageReaderTest {
         assertNull(AnthropicUsageReader.read(null))
     }
 
+    private fun billing(members: String): BillingDetail =
+        checkNotNull(read("""{"input_tokens":10,"output_tokens":5$members}""")).billing
+
+    @Test
+    fun `cache writes and their 1-hour part are read`() {
+        val billing =
+            billing(
+                ""","cache_creation_input_tokens":30,
+                "cache_creation":{"ephemeral_5m_input_tokens":20,"ephemeral_1h_input_tokens":10}""",
+            )
+
+        assertEquals(TokenCount(30), billing.cacheWriteTokens)
+        assertEquals(TokenCount(10), billing.longCacheWriteTokens)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            """"other":1""",
+            """"cache_creation":null""",
+            """"cache_creation":5""",
+            """"cache_creation":{}""",
+            """"cache_creation":{"ephemeral_5m_input_tokens":30}""",
+            """"cache_creation":{"ephemeral_5m_input_tokens":20,"ephemeral_1h_input_tokens":"10"}""",
+            """"cache_creation":{"ephemeral_5m_input_tokens":20,"ephemeral_1h_input_tokens":9}""",
+            """"cache_creation":{"ephemeral_5m_input_tokens":9223372036854775807,"ephemeral_1h_input_tokens":31}""",
+        ],
+    )
+    fun `a split that is absent, unreadable or does not add up is unknown, with usage intact`(split: String) {
+        val billing = billing(""","cache_creation_input_tokens":30,$split""")
+
+        assertEquals(TokenCount(30), billing.cacheWriteTokens)
+        assertNull(billing.longCacheWriteTokens)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "'', standard",
+        "'\"service_tier\":null,\"speed\":null,\"inference_geo\":null', standard",
+        "'\"service_tier\":\"standard\",\"speed\":\"standard\",\"inference_geo\":\"global\"', standard",
+        "'\"inference_geo\":\"not_available\"', standard",
+        "'\"service_tier\":\"priority\"', priority",
+        "'\"service_tier\":\"batch\"', batch",
+        "'\"speed\":\"fast\"', fast",
+        "'\"inference_geo\":\"us\"', geo-us",
+        "'\"speed\":\"fast\",\"inference_geo\":\"us\"', fast+geo-us",
+        "'\"inference_geo\":\"us\",\"speed\":\"fast\",\"service_tier\":\"priority\"', priority+fast+geo-us",
+        "'\"service_tier\":5', unrecognised",
+        "'\"service_tier\":\"priority\",\"speed\":{}', unrecognised",
+        "'\"service_tier\":\"priority\",\"speed\":\"\"', unrecognised",
+        "'\"service_tier\":\"priority\",\"inference_geo\":\"\"', unrecognised",
+        "'\"inference_geo\":\"U S\"', unrecognised",
+    )
+    fun `the tier joins what is not at its base value, in one order`(
+        members: String,
+        expected: String,
+    ) {
+        assertEquals(expected, billing(if (members.isEmpty()) "" else ",$members").tier.value)
+    }
+
+    @Test
+    fun `the split and the tier change no extra`() {
+        val counts = """"input_tokens":1,"cache_creation_input_tokens":3,"output_tokens":4"""
+        val split = """"cache_creation":{"ephemeral_5m_input_tokens":3,"ephemeral_1h_input_tokens":0}"""
+
+        assertEquals(read("{$counts}")?.extras, read("""{$counts,$split,"service_tier":"priority"}""")?.extras)
+    }
+
+    @Test
+    fun `on a stream a later total that the first split does not add up to makes it unknown`() {
+        val start =
+            mapper.readTree(
+                """{"input_tokens":1,"cache_creation_input_tokens":3,
+                "cache_creation":{"ephemeral_5m_input_tokens":3,"ephemeral_1h_input_tokens":0}}""",
+            )
+        val same = mapper.readTree("""{"output_tokens":5,"cache_creation_input_tokens":3}""")
+        val more = mapper.readTree("""{"output_tokens":5,"cache_creation_input_tokens":4}""")
+        val counts = UsageCounts().startedBy(start)
+
+        assertEquals(
+            TokenCount(0),
+            AnthropicUsageReader.usage(counts.updatedBy(same))?.billing?.longCacheWriteTokens,
+        )
+        assertNull(AnthropicUsageReader.usage(counts.updatedBy(more))?.billing?.longCacheWriteTokens)
+    }
+
     @Test
     fun `on a stream the last value of each count wins`() {
         val start = mapper.readTree("""{"input_tokens":10,"cache_read_input_tokens":20,"output_tokens":1}""")
@@ -123,5 +211,34 @@ class AnthropicUsageReaderTest {
         val counts = UsageCounts().updatedBy(start).updatedBy(delta)
 
         assertEquals(UsageCounts(input = 10, output = 5, cacheRead = 20), counts)
+    }
+
+    @Test
+    fun `a split with no total is the writes, inside the input tokens`() {
+        val split = """"cache_creation":{"ephemeral_5m_input_tokens":20,"ephemeral_1h_input_tokens":10}"""
+        val rest = """"input_tokens":10,"output_tokens":5"""
+
+        listOf("", ""","cache_creation_input_tokens":null""").forEach { total ->
+            val usage = read("{$rest,$split$total}")
+
+            assertEquals(TokenCount(40), usage?.inputTokens)
+            assertEquals(read("""{$rest,$split,"cache_creation_input_tokens":30}"""), usage)
+        }
+    }
+
+    @Test
+    fun `a split with no total that does not fit omits usage`() {
+        val split = """{"ephemeral_5m_input_tokens":${Long.MAX_VALUE},"ephemeral_1h_input_tokens":1}"""
+
+        assertNull(read("""{"input_tokens":10,"output_tokens":5,"cache_creation":$split}"""))
+    }
+
+    @Test
+    fun `half a split with no total is not taken for the writes`() {
+        val usage = read("""{"input_tokens":10,"output_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":20}}""")
+
+        assertEquals(TokenCount(10), usage?.inputTokens)
+        assertEquals(TokenCount(0), usage?.billing?.cacheWriteTokens)
+        assertNull(usage?.billing?.longCacheWriteTokens)
     }
 }

@@ -1,9 +1,7 @@
 package io.github.pdroacordi.llmgateway.gateway.app.admin
 
-import io.github.pdroacordi.llmgateway.gateway.app.error.GatewayErrorException
 import io.github.pdroacordi.llmgateway.gateway.app.web.readJsonObject
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
-import io.github.pdroacordi.llmgateway.gateway.core.team.StoreResult
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamAdminService
 import io.github.pdroacordi.llmgateway.gateway.providers.json.exactTreeReader
 import org.slf4j.Logger
@@ -12,7 +10,7 @@ import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import tools.jackson.databind.json.JsonMapper
 
-/** The five routes of `/admin/v1`. Authentication is `AuthWebFilter`'s; the audit lines hold IDs only. */
+/** The team and key routes of `/admin/v1`. Authentication is `AuthWebFilter`'s; the audit lines hold IDs only. */
 class AdminHandler(
     private val service: TeamAdminService,
     mapper: JsonMapper,
@@ -54,12 +52,6 @@ class AdminHandler(
         log.info("Key revoked: team={} key={}", team, key)
         return writer.ok(writer.key(revoked))
     }
-
-    private fun <T> StoreResult<T>.orThrow(): T =
-        when (this) {
-            is StoreResult.Ok -> value
-            is StoreResult.Failed -> throw GatewayErrorException(error)
-        }
 
     private companion object {
         val log: Logger = LoggerFactory.getLogger(AdminHandler::class.java)

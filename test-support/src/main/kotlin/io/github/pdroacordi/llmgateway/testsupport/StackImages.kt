@@ -10,7 +10,4 @@ object StackImages {
 
     /** Redis 8 Open Source on Debian trixie. */
     const val REDIS: String = "redis:8.10.3-trixie"
-
-    /** Redpanda, the Kafka-compatible broker, provisional until ADR-010 is settled. */
-    const val REDPANDA: String = "docker.redpanda.com/redpandadata/redpanda:v26.2.6"
 }

@@ -1,7 +1,7 @@
 name: stack
 
 # Brings the local stack up on Linux and runs the same check as gateway-smoke (FND-02, ADR-FND-02-011).
-# Path-filtered: compose files change rarely, and every run pulls seven images.
+# Path-filtered: compose files change rarely, and every run pulls six images.
 on:
   push:
     branches: [main]

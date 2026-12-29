@@ -73,17 +73,6 @@ class StackContractTest {
     }
 
     @Test
-    fun `a redpanda that advertises another external address is rejected`() {
-        val advertised = compose(Overrides(redpandaAdvertised = "external://localhost:\${LLMGW_KAFKA_PORT:-19092}"))
-        assertFlags(
-            stackContractViolations(advertised),
-            "redpanda",
-            "external://127.0.0.1:\${LLMGW_KAFKA_PORT:-19092}",
-            "advertise",
-        )
-    }
-
-    @Test
     fun `a container port that differs from the table is rejected`() {
         val remapped = compose(Overrides(redisPort = "127.0.0.1:\${LLMGW_REDIS_PORT:-6390}:6380"))
         assertFlags(stackContractViolations(remapped), "redis", "6380", "6379")
@@ -93,12 +82,6 @@ class StackContractTest {
     fun `a network_mode is rejected`() {
         val hostNetwork = compose(Overrides(extraRedis = "    network_mode: host\n"))
         assertFlags(stackContractViolations(hostNetwork), "redis", "network_mode", "host")
-    }
-
-    @Test
-    fun `a redpanda external listener on another port than the published one is rejected`() {
-        val listener = compose(Overrides(redpandaKafkaAddr = "internal://0.0.0.0:9092,external://0.0.0.0:19093"))
-        assertFlags(stackContractViolations(listener), "redpanda", "external listener port 19093", "19092")
     }
 
     @Test
@@ -120,8 +103,6 @@ class StackContractTest {
         val redisImage: String = StackImages.REDIS,
         val grafanaImage: String = "grafana/grafana:13.3.0",
         val redisPort: String = "127.0.0.1:\${LLMGW_REDIS_PORT:-6390}:6379",
-        val redpandaAdvertised: String = "external://127.0.0.1:\${LLMGW_KAFKA_PORT:-19092}",
-        val redpandaKafkaAddr: String = "internal://0.0.0.0:9092,external://0.0.0.0:19092",
         val extraRedis: String = "",
     )
 
@@ -136,17 +117,7 @@ class StackContractTest {
         |  redis:
         |    image: ${overrides.redisImage}
         |    ports: ["${overrides.redisPort}"]
-        |${overrides.extraRedis}  redpanda:
-        |    image: ${StackImages.REDPANDA}
-        |    command:
-        |      - redpanda
-        |      - start
-        |      - --kafka-addr
-        |      - "${overrides.redpandaKafkaAddr}"
-        |      - --advertise-kafka-addr
-        |      - "internal://redpanda:9092,${overrides.redpandaAdvertised}"
-        |    ports: ["127.0.0.1:${'$'}{LLMGW_KAFKA_PORT:-19092}:19092"]
-        |  otel-collector:
+        |${overrides.extraRedis}  otel-collector:
         |    image: otel/opentelemetry-collector:0.164.0
         |    ports:
         |      - "127.0.0.1:${'$'}{LLMGW_OTLP_GRPC_PORT:-4317}:4317"
@@ -173,7 +144,6 @@ private val MIRRORED_IMAGES: Map<String, String> =
     mapOf(
         "postgres" to StackImages.POSTGRES,
         "redis" to StackImages.REDIS,
-        "redpanda" to StackImages.REDPANDA,
     )
 
 /**
@@ -184,16 +154,11 @@ private val DEFAULT_PORTS: Map<String, List<String>> =
     mapOf(
         "postgres" to listOf("LLMGW_POSTGRES_PORT:5440:5432"),
         "redis" to listOf("LLMGW_REDIS_PORT:6390:6379"),
-        "redpanda" to listOf("LLMGW_KAFKA_PORT:19092:19092"),
         "otel-collector" to listOf("LLMGW_OTLP_GRPC_PORT:4317:4317", "LLMGW_OTLP_HTTP_PORT:4318:4318"),
         "jaeger" to listOf("LLMGW_JAEGER_UI_PORT:16686:16686"),
         "prometheus" to listOf("LLMGW_PROMETHEUS_PORT:9090:9090"),
         "grafana" to listOf("LLMGW_GRAFANA_PORT:3301:3000"),
     )
-
-private val EXTERNAL_LISTENER = Regex("""external://[^,]*:(\d+)""")
-
-private const val REDPANDA_ADVERTISED = "external://127.0.0.1:\${LLMGW_KAFKA_PORT:-19092}"
 
 // 127.0.0.1:${LLMGW_<X>_PORT:-<n>}:<m>
 private val PORT_ENTRY = Regex("""^127\.0\.0\.1:\$\{(LLMGW_[A-Z_]+_PORT):-(\d+)\}:(\d+)$""")
@@ -206,8 +171,7 @@ fun stackContractViolations(composeText: String): List<String> {
         if (actual == expected) null else "$service: compose image $actual, StackImages has $expected"
     } +
         services.flatMap { (name, service) -> serviceViolations(name, service) } +
-        (DEFAULT_PORTS.keys - services.keys).map { "$it: missing from the compose file" } +
-        redpandaViolations(services["redpanda"])
+        (DEFAULT_PORTS.keys - services.keys).map { "$it: missing from the compose file" }
 }
 
 private fun serviceViolations(
@@ -249,25 +213,6 @@ private fun hasExplicitTag(image: String): Boolean {
     val lastSegment = image.substringAfterLast('/')
     val tag = lastSegment.substringAfter(':', missingDelimiterValue = "")
     return tag.isNotEmpty() && tag != "latest"
-}
-
-private fun redpandaViolations(redpanda: Map<String, Any?>?): List<String> {
-    val arguments = (redpanda?.get("command") as? List<*>).orEmpty().map { it.toString() }
-    val command = arguments.joinToString(" ")
-    val violations = mutableListOf<String>()
-    if (REDPANDA_ADVERTISED !in command) {
-        violations += "redpanda: command must advertise $REDPANDA_ADVERTISED, has: $command"
-    }
-    // The external listener must be the container port that is published, or the host port reaches nothing.
-    val flag = arguments.indexOf("--kafka-addr")
-    val kafkaAddr = if (flag < 0) null else arguments.getOrNull(flag + 1)
-    val listenerPort = kafkaAddr?.let { EXTERNAL_LISTENER.find(it)?.groupValues?.get(1) }
-    val publishedPort = DEFAULT_PORTS.getValue("redpanda").single().substringAfterLast(':')
-    if (listenerPort != publishedPort) {
-        violations += "redpanda: external listener port $listenerPort in --kafka-addr $kafkaAddr, " +
-            "published container port $publishedPort"
-    }
-    return violations
 }
 
 // SnakeYAML returns untyped maps; a compose file's services section is a map of maps.

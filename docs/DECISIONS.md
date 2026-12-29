@@ -243,7 +243,7 @@ None of the three as written. **D)** A bounded in-memory queue in each replica, 
 ### Consequences
 - Events are lost when the queue overflows, when a shutdown finds Postgres down, and when the process is killed. The first two are counted and logged at ERROR; the last is silent, and during an outage it takes the whole queue.
 - `UsageSink` hides the transport. Look at A again when a second system must consume the events, when the ledger moves to its own database, or when auth stops depending on Postgres.
-- Nothing uses Redpanda. FND-08 removes the `redpanda` service, `SharedRedpanda` and `kafka-clients`, if the user does not want a broker in v1 for its own sake. ARCH-1 keeps `org.apache.kafka` out of core.
+- 2026-12-29 (FND-08): the `redpanda` service, `SharedRedpanda` and `kafka-clients` are removed, since nothing used them; user: "Remover o Redpanda". ARCH-1 still keeps `org.apache.kafka` out of core.
 - 2026-11-03 (FND-02): the dev stack and `test-support` run Redpanda v26.2.6 so option A can be evaluated; if COST-02 picks B, the `redpanda` service and `SharedRedpanda` are removed. Licences accepted for local and CI use only (images unmodified, nothing redistributed): Redpanda BSL 1.1 and Redis 8 (tri-licence incl. AGPLv3), user: "Redpanda + Redis 8 (Recommended)".
 
 ---
@@ -407,7 +407,7 @@ Full options and reasoning in [FND-04](specs/FND-04-request-context-and-errors.m
 - **Date:** 2026-11-03
 
 ### Context
-From FND-03 on, some tests need a Docker daemon: the mock-provider image test (ADR-FND-03-002), then the Testcontainers base classes of FND-02 (Postgres, Redis, the broker) and every adapter's integration tests. Mixing them into `test` makes the fast TDD loop depend on Docker and slows it down.
+From FND-03 on, some tests need a Docker daemon: the mock-provider image test (ADR-FND-03-002), then the Testcontainers base classes of FND-02 (Postgres, Redis) and every adapter's integration tests. Mixing them into `test` makes the fast TDD loop depend on Docker and slows it down.
 
 ### Options
 - **A)** Everything in `test`; Docker always required.

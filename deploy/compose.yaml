@@ -64,37 +64,6 @@ services:
           memory: 512m
     logging: *logging
 
-  redpanda:
-    # Nothing uses it since COST-02 settled ADR-010; FND-08 decides whether it stays.
-    image: docker.redpanda.com/redpandadata/redpanda:v26.2.6
-    command:
-      - redpanda
-      - start
-      - --mode
-      - dev-container
-      - --smp
-      - "1"
-      - --memory
-      - 1G
-      - --default-log-level=warn
-      - --kafka-addr
-      - internal://0.0.0.0:9092,external://0.0.0.0:19092
-      # The advertised external port must equal the published host port.
-      - --advertise-kafka-addr
-      - internal://redpanda:9092,external://127.0.0.1:${LLMGW_KAFKA_PORT:-19092}
-    ports:
-      - "127.0.0.1:${LLMGW_KAFKA_PORT:-19092}:19092"
-    volumes:
-      - redpanda-data:/var/lib/redpanda/data
-    healthcheck:
-      test: ["CMD", "rpk", "cluster", "health"]
-      <<: *healthcheck-timing
-    deploy:
-      resources:
-        limits:
-          memory: 1536m
-    logging: *logging
-
   otel-collector:
     image: otel/opentelemetry-collector:0.164.0
     # No healthcheck: a scratch image has no shell. stack-check.sh proves the pipeline end to end.
@@ -188,6 +157,5 @@ services:
 
 volumes:
   postgres-data:
-  redpanda-data:
   prometheus-data:
   grafana-data:

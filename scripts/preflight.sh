@@ -88,7 +88,7 @@ check_stack_ports() {
     esac
     [ -n "$host_listeners" ] || return 0
     local entry name default port found
-    for entry in LLMGW_POSTGRES_PORT:5440 LLMGW_REDIS_PORT:6390 LLMGW_KAFKA_PORT:19092 LLMGW_OTLP_GRPC_PORT:4317 \
+    for entry in LLMGW_POSTGRES_PORT:5440 LLMGW_REDIS_PORT:6390 LLMGW_OTLP_GRPC_PORT:4317 \
         LLMGW_OTLP_HTTP_PORT:4318 LLMGW_JAEGER_UI_PORT:16686 LLMGW_PROMETHEUS_PORT:9090 LLMGW_GRAFANA_PORT:3301; do
         name=${entry%%:*}
         default=${entry#*:}

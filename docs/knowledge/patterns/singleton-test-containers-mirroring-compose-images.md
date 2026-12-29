@@ -6,29 +6,29 @@ status: active
 tags: [testcontainers, testing, docker, compose, integration-test]
 related: [systems/local-stack, systems/mock-provider, patterns/architecture-rule-with-violating-fixture]
 created: 2026-11-03
-updated: 2026-11-03
+updated: 2026-12-29
 source_files:
   - test-support/src/main/kotlin/io/github/pdroacordi/llmgateway/testsupport/StackImages.kt
   - test-support/src/main/kotlin/io/github/pdroacordi/llmgateway/testsupport/SharedPostgres.kt
   - test-support/src/main/kotlin/io/github/pdroacordi/llmgateway/testsupport/SharedRedis.kt
-  - test-support/src/main/kotlin/io/github/pdroacordi/llmgateway/testsupport/SharedRedpanda.kt
   - test-support/src/main/kotlin/io/github/pdroacordi/llmgateway/testsupport/SharedMockProvider.kt
   - test-support/src/test/kotlin/io/github/pdroacordi/llmgateway/testsupport/StackContractTest.kt
 ---
 
 ## Summary
 
-Integration tests in several modules need the same backing services (Postgres, Redis, a broker, the mock provider), each slow to start. Each service is a Kotlin `object` holding one Testcontainers container, created and started in a synchronized `lazy` on first access and never stopped by code. The images live in one `StackImages` object that a Docker-free test keeps equal to `deploy/compose.yaml`.
+Integration tests in several modules need the same backing services (Postgres, Redis, the mock provider), each slow to start. Each service is a Kotlin `object` holding one Testcontainers container, created and started in a synchronized `lazy` on first access and never stopped by code. The images live in one `StackImages` object that a Docker-free test keeps equal to `deploy/compose.yaml`.
 
 ## Details
 
-- One object per service in `test-support` (`.testsupport`): `SharedPostgres.container`, `SharedRedis.container` and `.uri`, `SharedRedpanda.container` and `.bootstrapServers`, `SharedMockProvider.container`, `.baseUrl` and `.reset()`. The shape, from `SharedRedpanda.kt`:
+- One object per service in `test-support` (`.testsupport`): `SharedPostgres.container`, `SharedRedis.container` and `.uri`, `SharedMockProvider.container`, `.baseUrl` and `.reset()`. The shape, from `SharedRedis.kt`:
 
   ```kotlin
-  object SharedRedpanda {
-      val container: RedpandaContainer by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-          RedpandaContainer(StackImages.REDPANDA)
-              .withStartupTimeout(Duration.ofSeconds(90))
+  object SharedRedis {
+      val container: GenericContainer<*> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+          RedisContainer()
+              .withExposedPorts(PORT)
+              .waitingFor(/* the "Ready to accept connections" line, 30 s */)
               .also { it.start() }
       }
   }
@@ -36,8 +36,8 @@ Integration tests in several modules need the same backing services (Postgres, R
 
 - Started on first access, in whichever test touches it first; concurrent first accesses wait for the same start (`SharedPostgresTest` "two concurrent first accesses get the same started container" asserts one `containerId`). Nothing calls `stop()`: Ryuk, the Testcontainers sidecar, removes the containers when the test JVM ends. Gradle forks one JVM per module's `integrationTest`, so a container is shared by the test classes of one module and never across modules.
 - Where Kotlin cannot infer `GenericContainer`'s self type, a private subclass fixes it (`SharedRedis.RedisContainer`, as in `MockProviderImageTest`).
-- `StackImages` (`const val POSTGRES`, `REDIS`, `REDPANDA`) mirrors the compose file. `StackContractTest` runs in the Docker-free `test` suite, parses `deploy/compose.yaml` with SnakeYAML and fails naming the service and both values when they differ; the compose file is a declared input of the `test` task, so an edit there reruns it. The same test enforces the compose file's port and naming rules, and its drift cases are permanent tests over small in-memory compose documents.
-- Isolation is the consumer's job, written as KDoc on each object: a schema or database per test class (Postgres), key prefixes or `FLUSHDB` in `@BeforeEach` (Redis; Gradle runs a module's test classes one after another), a unique topic per test (Redpanda), `reset()` in `@BeforeEach` (mock).
+- `StackImages` (`const val POSTGRES`, `REDIS`) mirrors the compose file. `StackContractTest` runs in the Docker-free `test` suite, parses `deploy/compose.yaml` with SnakeYAML and fails naming the service and both values when they differ; the compose file is a declared input of the `test` task, so an edit there reruns it. The same test enforces the compose file's port and naming rules, and its drift cases are permanent tests over small in-memory compose documents.
+- Isolation is the consumer's job, written as KDoc on each object: a schema or database per test class (Postgres), key prefixes or `FLUSHDB` in `@BeforeEach` (Redis; Gradle runs a module's test classes one after another), `reset()` in `@BeforeEach` (mock).
 - ARCH-11 keeps `org.testcontainers` and `.testsupport` in `integrationTest` sources (and test-support's own `main`), so the fixtures cannot leak into `test` or production code.
 
 ## Why

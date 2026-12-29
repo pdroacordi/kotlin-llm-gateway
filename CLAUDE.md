@@ -113,7 +113,7 @@ Gradle runs on JDK 21+ and provisions the JDK 25 toolchain itself.
 `gateway-app` needs Postgres to start (`docker compose -f deploy/compose.yaml up -d --wait postgres`), in the `local` profile too. It also needs `LLMGW_KEY_HMAC_SECRET`, `LLMGW_ADMIN_KEY` and the key of each enabled provider (`OPENAI_API_KEY` by default; Anthropic is off unless enabled, and then needs `ANTHROPIC_API_KEY`), or the `local` profile, which supplies fake secrets, enables both providers and points them at `mock-provider` with fake keys.
 
 - TDD for core: a failing test first, the minimal code to pass, then refactor. Core tests are plain JUnit 5 + MockK + `kotlinx-coroutines-test`, no Spring context.
-- Integration tests use Testcontainers (Postgres, Redis, Kafka-compatible broker) and WireMock or `mock-provider`. Tests that need Docker live in `src/integrationTest` and run in the `integrationTest` suite (convention `llmgw.integration-test`, wired into `check`); without a daemon they fail, never skip (ADR-016). Shared, lazily started containers come from `test-support` (`SharedPostgres`, `SharedRedis`, `SharedRedpanda`, `SharedMockProvider`; images in `StackImages`, kept equal to `deploy/compose.yaml` by `StackContractTest`). A module adds `integrationTestImplementation(project(":test-support"))`, and `mockProvider(project(":mock-provider"))` for the mock image. `mock-provider` runs as a container built from its boot jar and `mock-provider/Dockerfile` (consume the `mockProviderBootJar` configuration).
+- Integration tests use Testcontainers (Postgres, Redis) and WireMock or `mock-provider`. Tests that need Docker live in `src/integrationTest` and run in the `integrationTest` suite (convention `llmgw.integration-test`, wired into `check`); without a daemon they fail, never skip (ADR-016). Shared, lazily started containers come from `test-support` (`SharedPostgres`, `SharedRedis`, `SharedMockProvider`; images in `StackImages`, kept equal to `deploy/compose.yaml` by `StackContractTest`). A module adds `integrationTestImplementation(project(":test-support"))`, and `mockProvider(project(":mock-provider"))` for the mock image. `mock-provider` runs as a container built from its boot jar and `mock-provider/Dockerfile` (consume the `mockProviderBootJar` configuration).
 - **Tests never call a real provider.** Live checks read keys from the environment or `.env`, never run in CI, and need the user's go-ahead (they cost money): JUnit ones are tagged `live`, and `tools/smoke/live-openai.sh` checks the OpenAI adapter.
 - Coverage: at least 80% of lines in `*-core`, 70% overall (Kover).
 
@@ -123,11 +123,11 @@ Reserved so this stack can run beside other projects. `deploy/compose.yaml` bind
 
 | Service | Port | Service | Port |
 |---|---|---|---|
-| gateway-app | 8080 | Redpanda (Kafka API) | 19092 |
-| agent-app | 8081 | OTel collector (gRPC / HTTP) | 4317 / 4318 |
-| mock-provider | 8090 | Jaeger UI | 16686 |
-| Postgres | 5440 | Prometheus | 9090 |
-| Redis | 6390 | Grafana | 3301 |
+| gateway-app | 8080 | OTel collector (gRPC / HTTP) | 4317 / 4318 |
+| agent-app | 8081 | Jaeger UI | 16686 |
+| mock-provider | 8090 | Prometheus | 9090 |
+| Postgres | 5440 | Grafana | 3301 |
+| Redis | 6390 | | |
 
 ## Knowledge base
 

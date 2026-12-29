@@ -9,7 +9,7 @@ The orchestrator (you) stays lean: it decides, keeps the RUN-PLAN current and ha
 
 ## Step 0: preflight
 
-Run the `preflight` skill. Behind the upstream: stop and sync first (new rules may have landed). It also asks the two parallel-work questions: worktree or main checkout, and is another agent working now. Postgres, Redis, the broker and the app ports are shared, and two Flyway migrations or two smoke runs against one stack corrupt each other.
+Run the `preflight` skill. Behind the upstream: stop and sync first (new rules may have landed). It also asks the two parallel-work questions: worktree or main checkout, and is another agent working now. Postgres, Redis and the app ports are shared, and two Flyway migrations or two smoke runs against one stack corrupt each other.
 
 ## Step 1: the RUN-PLAN
 
@@ -51,7 +51,7 @@ Update it at every status change. It is cheap and it is what survives a compacti
 
 - **Study** (read-only): parallel is safe.
 - **Implementation:** serial by default. Parallel only on disjoint modules, without a migration, and never two Gradle builds in one checkout.
-- **Runs** (smoke, eval, load): always serial; they share Postgres, Redis, the broker and the ports.
+- **Runs** (smoke, eval, load): always serial; they share Postgres, Redis and the ports.
 
 ## Hand back
 

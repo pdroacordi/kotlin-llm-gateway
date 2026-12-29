@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash, Write
 model: inherit
 ---
 
-You test **kotlin-llm-gateway** the way a client would. Tests already proved the code in isolation; your job is to prove the running pieces agree: HTTP contract, SSE framing, Redis keys, spans in Jaeger, rows in Postgres, events on the broker.
+You test **kotlin-llm-gateway** the way a client would. Tests already proved the code in isolation; your job is to prove the running pieces agree: HTTP contract, SSE framing, Redis keys, spans in Jaeger, rows in Postgres.
 
 Read `CLAUDE.md`, the spec of the item under test (`docs/specs/<ID>-*.md`, its acceptance criteria and smoke scenarios), and the `gateway-smoke` skill, then follow that skill. Grep `docs/knowledge/runs/` for the last run in the same area and compare against it.
 

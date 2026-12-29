@@ -33,5 +33,5 @@ flowchart LR
 - `/v1/*` and `/admin/v1` are authenticated by `AuthWebFilter`, with a team key and the admin key (GW-04). The modules are in [container-modules](container-modules.md).
 - Built on the OTLP edge: traces from `gateway-app`, over HTTP (OBS-01). Its metrics are OBS-02's. The agent runtime's edge is planned (AGT-08); a call that carries `traceparent` is a trace of its own with a link to the caller's span (ADR-023).
 - In development all infrastructure runs from `deploy/compose.yaml` on loopback ports (CLAUDE.md); the apps and the mock run on the host (FND-02).
-- Usage events go from a bounded queue in each `gateway-app` replica to the ledger, with no broker (ADR-010). Nothing uses the Redpanda service of the local stack; FND-08 asks whether to remove it.
+- Usage events go from a bounded queue in each `gateway-app` replica to the ledger, with no broker (ADR-010).
 - The semantic-cache vector store (ADR-009) is open; the diagram changes when CACHE-02 settles it.

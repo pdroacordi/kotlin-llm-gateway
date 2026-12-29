@@ -21,7 +21,7 @@ Agents are the heaviest LLM users, so the agent runtime is a **client of the gat
 3. **Fair.** Per-team limits on requests, tokens and spend, enforced consistently across replicas.
 4. **Accountable.** Every call has a team, a trace and a cost in an append-only ledger.
 5. **Safe by default.** PII redaction and prompt-injection checks configurable per team; prompt and completion text never logged unless a team opts in.
-6. **Resilient.** Fallback across providers and models, circuit breakers, and a defined behaviour when Redis, Postgres or the broker is down.
+6. **Resilient.** Fallback across providers and models, circuit breakers, and a defined behaviour when Redis or Postgres is down.
 7. **Agents as data.** Agent definitions are versioned; runs are durable and resumable; orchestration patterns (sequential, parallel, supervisor) are declared, not coded.
 
 ## Users

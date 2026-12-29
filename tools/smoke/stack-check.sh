@@ -30,7 +30,6 @@ setting() {
 
 POSTGRES_PORT=$(setting LLMGW_POSTGRES_PORT 5440)
 REDIS_PORT=$(setting LLMGW_REDIS_PORT 6390)
-KAFKA_PORT=$(setting LLMGW_KAFKA_PORT 19092)
 OTLP_HTTP_PORT=$(setting LLMGW_OTLP_HTTP_PORT 4318)
 JAEGER_PORT=$(setting LLMGW_JAEGER_UI_PORT 16686)
 PROMETHEUS_PORT=$(setting LLMGW_PROMETHEUS_PORT 9090)
@@ -84,7 +83,7 @@ check_services() {
 check_health() {
     local states bad="" service state
     states=$(compose ps --format '{{.Service}} {{.Health}}' 2>&1 | tr -d '\r')
-    for service in postgres redis redpanda prometheus grafana; do
+    for service in postgres redis prometheus grafana; do
         state=$(echo "$states" | sed -n "s/^$service //p")
         [ "$state" = "healthy" ] || bad="$bad $service=${state:-absent}"
     done
@@ -146,23 +145,7 @@ check_redis() {
     esac
 }
 
-# 6. Redpanda is healthy and advertises the host address clients must use.
-check_redpanda() {
-    local out
-    if ! out=$(compose exec -T redpanda rpk cluster health 2>&1); then
-        fail redpanda "rpk cluster health: $(echo "$out" | one_line)"
-        return
-    fi
-    if ! out=$(compose exec -T redpanda rpk cluster info -X brokers=127.0.0.1:19092 2>&1); then
-        fail redpanda "rpk cluster info: $(echo "$out" | one_line)"
-    elif echo "$out" | grep -qE "127\.0\.0\.1[[:space:]]+$KAFKA_PORT([^0-9]|$)|127\.0\.0\.1:$KAFKA_PORT([^0-9]|$)"; then
-        pass redpanda
-    else
-        fail redpanda "advertised address is not 127.0.0.1:$KAFKA_PORT: $(echo "$out" | one_line)"
-    fi
-}
-
-# 7. Jaeger UI answers.
+# 6. Jaeger UI answers.
 check_jaeger_ui() {
     local out
     if out=$(http -o /dev/null "http://127.0.0.1:$JAEGER_PORT/" 2>&1); then
@@ -172,7 +155,7 @@ check_jaeger_ui() {
     fi
 }
 
-# 8. A span sent over OTLP/HTTP reaches Jaeger through the collector.
+# 7. A span sent over OTLP/HTTP reaches Jaeger through the collector.
 check_traces() {
     local trace_id span_id now body out i
     trace_id=$(hex 16)
@@ -195,7 +178,7 @@ check_traces() {
     fail traces "trace $trace_id not in Jaeger after 30 s"
 }
 
-# 9. A gauge sent over OTLP/HTTP is scraped by Prometheus. The run_id label keeps an earlier run's sample from
+# 8. A gauge sent over OTLP/HTTP is scraped by Prometheus. The run_id label keeps an earlier run's sample from
 # passing this one.
 check_metrics() {
     local run_id now body out query i
@@ -220,7 +203,7 @@ check_metrics() {
     fail metrics "no sample for $query after 45 s: $(echo "${out:-}" | one_line)"
 }
 
-# 10. Prometheus scrapes itself and both collector endpoints.
+# 9. Prometheus scrapes itself and both collector endpoints.
 check_targets() {
     local out pools bad job i
     for i in $(seq 1 10); do
@@ -240,7 +223,7 @@ check_targets() {
     if [ -z "$bad" ]; then pass targets; else fail targets "not up:$bad"; fi
 }
 
-# 11. Grafana is up, both provisioned datasources exist, and the Prometheus one answers its health check.
+# 10. Grafana is up, both provisioned datasources exist, and the Prometheus one answers its health check.
 # The Jaeger one is checked for existence only (spec FND-02 U6 fallback): Grafana 13.3.0's Jaeger health check
 # calls /api/services, which Jaeger 2.22.0 answers with 404 (docs/knowledge/systems/local-stack.md, Gotchas).
 check_grafana() {
@@ -262,7 +245,7 @@ check_grafana() {
     if [ -z "$problems" ]; then pass grafana; else fail grafana "$problems"; fi
 }
 
-# 12. Grafana refuses a write that names another host, as a DNS-rebinding page would: anonymous Admin must not be
+# 11. Grafana refuses a write that names another host, as a DNS-rebinding page would: anonymous Admin must not be
 # reachable through any Host but 127.0.0.1 (docs/knowledge/bugs/grafana-anonymous-admin-reachable-through-dns-rebinding.md).
 # Expected: a redirect to 127.0.0.1 and no datasource created. A datasource it did create is removed again.
 check_grafana_host() {
@@ -291,7 +274,6 @@ check_health
 check_loopback
 check_postgres
 check_redis
-check_redpanda
 check_jaeger_ui
 check_traces
 check_metrics

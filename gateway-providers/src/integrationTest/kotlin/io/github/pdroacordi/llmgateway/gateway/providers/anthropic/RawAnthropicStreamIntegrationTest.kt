@@ -246,10 +246,15 @@ class RawAnthropicStreamIntegrationTest {
             }
         val adapter = adapter(provider)
 
-        stream(adapter)
-        stream(adapter)
+        // The connection goes back to the pool just after the stream ends, so the very next one can come too early.
+        val reused =
+            (1..10).any {
+                val before = provider.connections.get()
+                assertEquals(ProviderStreamEvent.Completed, stream(adapter).last())
+                provider.connections.get() == before
+            }
 
-        assertEquals(1, provider.connections.get())
+        assertTrue(reused) { "${provider.connections.get()} connections" }
     }
 
     private fun text(value: String): String =

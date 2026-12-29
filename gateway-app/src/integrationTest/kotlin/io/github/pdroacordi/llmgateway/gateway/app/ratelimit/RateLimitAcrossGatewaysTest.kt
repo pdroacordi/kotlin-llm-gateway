@@ -68,8 +68,10 @@ class RateLimitAcrossGatewaysTest : PostgresBackedTest() {
         val markerKey = key(marker)
         await().atMost(Duration.ofSeconds(3)).until { chatOn(other, markerKey).get().header(LIMIT) == "1000" }
 
-        // One at a time: calls together can make Netty's allocator park, which BlockHound turns into a 500 (FND-07).
-        val statuses = List(60) { chatOn(if (it % 2 == 0) port else other, key).get().statusCode() }
+        val statuses =
+            (0 until 60).chunked(4).flatMap { together ->
+                together.map { chatOn(if (it % 2 == 0) port else other, key) }.map { it.get().statusCode() }
+            }
 
         val answered = statuses.count { it == 200 }
         // One request drains every 2 s.

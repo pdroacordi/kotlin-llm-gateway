@@ -1,6 +1,7 @@
 package io.github.pdroacordi.llmgateway.gateway.infra.postgres
 
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import io.github.pdroacordi.llmgateway.gateway.core.team.KeyCredential
 import io.github.pdroacordi.llmgateway.gateway.core.team.KeyDigest
 import io.github.pdroacordi.llmgateway.gateway.core.team.NewTeamKey
@@ -12,6 +13,7 @@ import io.github.pdroacordi.llmgateway.gateway.core.team.Team
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamId
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamKey
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamKeyId
+import io.github.pdroacordi.llmgateway.gateway.core.team.TeamSettings
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamStorePort
 import io.r2dbc.spi.ConnectionFactory
 import kotlinx.coroutines.flow.toList
@@ -83,6 +85,42 @@ class PostgresTeamStore(
                     .flow()
                     .toList()
             StoreResult.Ok(rows.toPage(page))
+        }
+
+    override suspend fun setLimits(
+        team: TeamId,
+        limits: TeamLimits,
+    ): StoreResult<Team> =
+        guard.guarded {
+            val changed =
+                client
+                    .sql(
+                        """
+                        UPDATE teams SET requests_per_minute = :requests, tokens_per_minute = :tokens
+                        WHERE id = :id
+                        RETURNING $TEAM_COLUMNS
+                        """.trimIndent(),
+                    ).bind("id", team.value.toJavaUuid())
+                    .bindOrNull("requests", limits.requests?.value)
+                    .bindOrNull("tokens", limits.tokens?.value)
+                    .map { row, _ -> row.team() }
+                    .awaitOneOrNull()
+            if (changed == null) StoreResult.Failed(TeamStoreFailure.TeamNotFound) else StoreResult.Ok(changed)
+        }
+
+    override suspend fun loadSettings(): StoreResult<List<TeamSettings>> =
+        guard.guarded {
+            val rows =
+                client
+                    .sql(
+                        """
+                        SELECT id, requests_per_minute, tokens_per_minute FROM teams
+                        WHERE requests_per_minute IS NOT NULL OR tokens_per_minute IS NOT NULL
+                        """.trimIndent(),
+                    ).map { row, _ -> TeamSettings(TeamId(row.uuid("id")), row.limits()) }
+                    .flow()
+                    .toList()
+            StoreResult.Ok(rows)
         }
 
     override suspend fun createKey(key: NewTeamKey): StoreResult<TeamKey> =
@@ -174,7 +212,7 @@ class PostgresTeamStore(
         }
 
     private companion object {
-        const val TEAM_COLUMNS = "id, name, created_at"
+        const val TEAM_COLUMNS = "id, name, created_at, requests_per_minute, tokens_per_minute"
         const val KEY_COLUMNS = "id, team_id, name, hint, created_at, expires_at, revoked_at"
         const val FOREIGN_KEY_VIOLATION = "23503"
         val log: Logger = LoggerFactory.getLogger(PostgresTeamStore::class.java)

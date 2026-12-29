@@ -10,6 +10,7 @@ import org.springframework.web.server.MethodNotAllowedException
 /** A functional router answers a wrong method with 404, so each path ends with a 405 catch-all. */
 object AdminRoutes {
     private const val TEAMS = "/admin/v1/teams"
+    private const val LIMITS = "$TEAMS/{teamId}/limits"
     private const val KEYS = "$TEAMS/{teamId}/keys"
     private const val REVOKE = "$KEYS/{keyId}/revoke"
 
@@ -18,6 +19,8 @@ object AdminRoutes {
             POST(TEAMS, handler::createTeam)
             GET(TEAMS, handler::listTeams)
             path(TEAMS) { request -> notAllowed(request, HttpMethod.GET, HttpMethod.POST) }
+            PUT(LIMITS, handler::setLimits)
+            path(LIMITS) { request -> notAllowed(request, HttpMethod.PUT) }
             POST(KEYS, handler::createKey)
             GET(KEYS, handler::listKeys)
             path(KEYS) { request -> notAllowed(request, HttpMethod.GET, HttpMethod.POST) }

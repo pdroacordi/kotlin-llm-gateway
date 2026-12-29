@@ -4,6 +4,7 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 
 | Term | Meaning | Code identifier |
 |---|---|---|
+| Admission | The answer to "may this call start": admitted, refused with a wait, unchecked because the limiter did not answer, or unlimited because the team has no limit. | `Admission` |
 | Admin key | The one operator credential, from `LLMGW_ADMIN_KEY`, that opens `/admin`. Never valid on `/v1`. | `OperatorAuthenticator`, `AuthProperties.adminKey` |
 | Agent | A registered definition of an LLM-driven worker: model alias, instructions, tools, limits. | `AgentDefinition` |
 | Agent version | An immutable snapshot of an agent definition. A run pins one version. | `AgentVersion` |
@@ -12,6 +13,7 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Cache hit (exact) | A response served because a normalized request with the same key was stored before. | `CacheOutcome.EXACT_HIT` |
 | Cache hit (semantic) | A response served because a stored request is similar enough (above the threshold) in embedding space. | `CacheOutcome.SEMANTIC_HIT` |
 | Call index | Which provider call of a request, from 0. With the request ID it is the key of a usage event, so a retry or a repair call has a row of its own. | `CallIndex`, `UsageEventId` |
+| Charge | The tokens of one provider call added to its team's bucket after the call, once, and never retried. | `BufferedTokenCharges`, `RateLimiterPort.charge` |
 | Chat call | One provider call with its request ID, team, deployment and request. | `ChatCall` |
 | Chat chunk | One streamed delta, translated from the provider's event. | `ChatChunk` |
 | Circuit breaker | Per-deployment switch that stops sending traffic after repeated failures and probes before closing again. | `DeploymentHealth` |
@@ -19,7 +21,9 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Commit point | The first frame of a stream: the last moment a status or header can change. | `ChatStreamEvent.Started` |
 | Conversation check | The mock provider's rules that make a wrongly passed conversation fail a test with a 400. On Anthropic a user message right after an assistant `tool_use` starts with `tool_result` blocks covering every `tool_use` ID; on OpenAI a `tool` message answers an ID of the preceding `tool_calls`. | `AnthropicRequests`, `OpenAiRequests` |
 | CPU lane | The bounded scheduler for CPU work that grows with a body, off the event loops: parse, typing, upstream write, reply copy, scan, error read. Refuses a request's parse past `cpu-threads` plus `cpu-queue-size`; later stages are bounded by the in-flight budget. | `CpuLane`, `EmbeddingCpuPort` |
+| Debt | Tokens in a bucket beyond the limit, which refuse the team until they drain. At most 5 minutes of the limit; more is forgiven. | `MAX_WINDOWS` in `rate_limit.lua` |
 | Deployment | A concrete target a route can use: provider, provider model name, endpoint, credentials reference. | `Deployment` |
+| Draining bucket | What a team has in use of one limit. It rises with use and falls at the limit's rate, so an empty bucket is an idle team. | `rate_limit.lua`, `LimitState` |
 | Embedding call | One provider call for embeddings with its request ID, team, deployment and input. | `EmbeddingCall` |
 | Embedding input | One of the four forms of `input`: a string, strings, token IDs, lists of token IDs. | `EmbeddingInput` |
 | Error envelope | The OpenAI error body every gateway error uses: `{"error":{"message","type","param","code"}}`. Expected failures are `GatewayError` variants; one table maps each to status, `type` and `code`. | `GatewayError`, `ErrorReply` |
@@ -50,13 +54,13 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Provider selection | Picking the adapter for a deployment: the resolver names the provider, and the routing port delegates to its adapter. A provider with no adapter is `model_not_found`. | `RoutingChatModelPort`, `ProviderSelectionProperties` |
 | Published secret | A value of `application-local.yaml`, public by design, refused as the HMAC secret or admin key past loopback. | `PublishedSecrets` |
 | Priced reply | The bytes a request is charged for before its reply exists: items x dimensions x bytes a value, capped. An estimate. | `worstCaseReplyBytes` |
-| Rate limit | A cap on requests or tokens per time window for a team. | `RateLimitPolicy` |
+| Rate limit | A cap on a team's requests or tokens per minute. Belongs to the team, never to a key. Not a budget, which caps spend. | `TeamLimits`, `RequestsPerMinute`, `TokensPerMinute` |
 | Raw JSON value | One JSON value carried as its bytes and never parsed, such as a vector. | `RawJson` |
 | Request ID | The gateway-generated UUIDv7 for one call, returned in `x-request-id`; the key that ties a response, its log lines, its span and its ledger row. Never the trace ID. | `RequestId` |
 | Request journal | The mock provider's bounded, redacted log of the requests it received, with its arrival counter (`lastSeq`) and per-route, per-model counts; read over `/__mock/requests` and `/__mock/stats`. | `RequestJournal` |
 | Reply hold | What holds a call's reservations from the handler to the end of the write, so each is released once on every path. | `ReplyHold` |
 | Reply pacer | Holds each slice of a reply until the channel is writable, since a send runs ahead of an unwritable channel. | `ReplyWritePacer` |
-| Reservation | Tokens held against a team's limit before a call and reconciled with real usage after it. | `TokenReservation` |
+| Reservation | Tokens held against a team's limit before a call and reconciled with real usage after it. Planned (RL-02); until then tokens are only charged after the call. | `TokenReservation` |
 | Response format | A client's `response_format`. Forwarded as sent on OpenAI. On Anthropic `json_schema` becomes `output_config.format`, `text` is ignored, and any other form is a 400. | `AnthropicResponseFormatWriter` |
 | Route table | A team's mapping from model aliases to deployments and the routing policy. | `RouteTable` |
 | Run | One execution of an agent version on an input. | `Run` |
@@ -65,7 +69,7 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Server span | The root span of a request's trace, from subscription to the response's last signal. Holds the status, route, request ID, team and error code. | `ServerSpan`, `ServerTrace` |
 | Shared container | One Testcontainers container per test JVM for a backing service, started on first use and removed by Ryuk when the JVM ends; never stopped by a test or a Spring context. | `SharedPostgres`, `SharedRedis`, `SharedRedpanda`, `SharedMockProvider` |
 | Stack check | The script that checks a running local stack: services, health, loopback ports, OTLP traces to Jaeger and metrics to Prometheus, Prometheus targets, Grafana datasources; one `PASS` or `FAIL` line per check. | `tools/smoke/stack-check.sh` |
-| Stage span | The span of one pipeline stage that does I/O or takes a policy decision (`auth`, `chat`, `embeddings`), a child of the server span. Its facts are typed; only the adapter knows attribute names. | `Stage`, `StageSpan`, `StageResult` |
+| Stage span | The span of one pipeline stage that does I/O or takes a policy decision (`auth`, `rate_limit`, `chat`, `embeddings`), a child of the server span. Its facts are typed; only the adapter knows attribute names. | `Stage`, `StageSpan`, `StageResult` |
 | Step | One unit inside a run: a model call, a tool call or an approval. | `Step` |
 | Stream decoder | The provider's part of a stream: one upstream SSE event to chunks and a state, with no threads or timers. | `StreamDecoder`, `StreamLifecycle` |
 | Stream event | The sealed values of a stream, ending in one terminal event. | `ProviderStreamEvent`, `ChatStreamEvent` |
@@ -74,13 +78,16 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Team | The tenant: owns keys, limits, budgets, routes and policies. Every request resolves to one. | `Team` |
 | Team context | The coroutine element holding the team, present only on an authenticated `/v1` request, so its presence is the proof. | `TeamContext` |
 | Team key | The secret a team presents on every `/v1` request: `llmgw_` plus 43 base64url characters. Stored as a key digest, shown once at creation. | `TeamKeySecret`, `TeamKey` |
+| Team settings | What a request needs of a team that has a setting, today its limits, read from a snapshot refreshed every 30 s. | `TeamSettings`, `TeamSettingsBook` |
 | Team store | The port for teams and keys: Postgres behind a Caffeine cache, the source of truth for who may call. | `TeamStorePort`, `PostgresTeamStore`, `CachingTeamStore` |
 | Thinking block | A provider reasoning block with an opaque signature, never put in `content`. A reply carries it in `llmgw.thinking_blocks`; a client echoes it on the assistant message in a tool loop. | `HeldThinking` |
 | Time to first chunk | From the port call to the first content or tool-call text of a stream, in seconds on the span. A role-only chunk does not count, so it is not TTFT. | `StreamSummary.timeToFirstChunk`, `gen_ai.response.time_to_first_chunk` |
+| Token overshoot | Tokens used past a limit by calls admitted before their use was known: the sum of the calls in flight when the bucket fills. | (RL-02 removes it) |
 | Tool | A registered HTTP capability an agent can call, described by a JSON schema, on an allowlisted host. | `ToolDefinition` |
 | Tool call characters | The characters of `function.name` and `function.arguments` in a `tool_calls` member, read from `extras` and counted as output in a usage estimate. | `toolCallCharacters` |
 | Trace ID | The W3C ID of a request's trace, 32 hex digits, always the gateway's own; in the log beside the request ID and never a substitute for it. A caller's `traceparent` is only a link. | `TraceId`, MDC `traceId` |
 | TTFT | Time to first token: from the start of the stream's handling, after the body is read, to the first streamed chunk of any kind. Not time to first chunk. | `ttftMs` in the end-of-stream line, until OBS-02's `ttft` metric |
+| Unchecked call | A call let through because the limiter did not answer. Its reply has no `x-ratelimit-*` header. | `Admission.Unchecked` |
 | Unpriced call | A call the catalog cannot price correctly, with the reason. Not a cost of 0, which only an explicit rate of 0 gives. | `CallCost.Unpriced`, `UnpricedReason` |
 | Usage | Provider-reported token counts (input, output, cached input), or an estimate flagged as such; `estimated` when the provider omitted it. What else a price depends on (cache writes, audio, tier) is in `billing`. | `Usage`, `BillingDetail` |
 | Usage event | What one provider call used and cost, with its team, model and outcome, recorded once when the call ends and keyed by request ID and call index. | `UsageEvent`, `UsageSink` |

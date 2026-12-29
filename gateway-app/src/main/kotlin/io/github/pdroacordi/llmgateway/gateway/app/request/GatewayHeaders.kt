@@ -17,6 +17,14 @@ object GatewayHeaders {
     /** Extension: USD, exact, for a non-stream 200. Absent when no cost is known, which never means free. */
     const val COST_USD = "x-gateway-cost-usd"
 
+    // OpenAI's names (RL-01 section 4). Absent means that nothing is known, never that there is no limit.
+    const val LIMIT_REQUESTS = "x-ratelimit-limit-requests"
+    const val REMAINING_REQUESTS = "x-ratelimit-remaining-requests"
+    const val RESET_REQUESTS = "x-ratelimit-reset-requests"
+    const val LIMIT_TOKENS = "x-ratelimit-limit-tokens"
+    const val REMAINING_TOKENS = "x-ratelimit-remaining-tokens"
+    const val RESET_TOKENS = "x-ratelimit-reset-tokens"
+
     /** nginx honours it per response: one header removes the commonest cause of a buffered stream. */
     const val ACCEL_BUFFERING = "x-accel-buffering"
 

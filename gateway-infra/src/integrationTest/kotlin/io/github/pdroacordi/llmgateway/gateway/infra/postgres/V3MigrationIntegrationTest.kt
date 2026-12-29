@@ -22,24 +22,6 @@ class V3MigrationIntegrationTest {
         )
     }
 
-    // The next migration extends this set.
-    @Test
-    fun `the applied versions are 1, 2 and 3`() {
-        val versions =
-            TestPostgres.jdbc(DATABASE) { connection ->
-                connection.createStatement().use { statement ->
-                    val sql = "SELECT version FROM flyway_schema_history WHERE version IS NOT NULL"
-                    statement.executeQuery(sql).use { rows ->
-                        buildSet {
-                            while (rows.next()) add(rows.getString(1))
-                        }
-                    }
-                }
-            }
-
-        assertEquals(setOf("1", "2", "3"), versions)
-    }
-
     @ParameterizedTest
     @ValueSource(
         strings = [

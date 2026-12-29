@@ -5,6 +5,7 @@ import io.github.pdroacordi.llmgateway.gateway.core.chat.ModelName
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Usage
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.error.toReply
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.Admission
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import kotlin.time.Duration
 import kotlin.uuid.Uuid
@@ -12,6 +13,8 @@ import kotlin.uuid.Uuid
 data class StageResult(
     val ending: Ending,
     val generation: Generation? = null,
+    /** Of [Stage.RateLimit]. */
+    val admission: Admission? = null,
 )
 
 sealed interface Ending {

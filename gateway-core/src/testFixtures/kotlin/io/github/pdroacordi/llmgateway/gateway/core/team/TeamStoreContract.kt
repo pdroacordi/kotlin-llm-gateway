@@ -2,6 +2,9 @@ package io.github.pdroacordi.llmgateway.gateway.core.team
 
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.RequestsPerMinute
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TokensPerMinute
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -282,7 +285,51 @@ abstract class TeamStoreContract {
             assertEquals(TeamStoreFailure.TeamNotFound, store.listKeys(TeamId(nextId()), PageRequest()).failure())
         }
 
+    @Test
+    fun `a new team has no limits`() =
+        runBlocking {
+            assertEquals(TeamLimits.NONE, createdTeam().limits)
+        }
+
+    @Test
+    fun `limits are replaced as a pair, and a team shows them wherever it is read`() =
+        runBlocking {
+            val team = createdTeam()
+
+            val both = store.setLimits(team.id, MOST).ok()
+            assertEquals(team.copy(limits = MOST), both)
+            assertEquals(listOf(both), store.listTeams(PageRequest()).ok().items)
+
+            val tokensOnly = TeamLimits(null, TokensPerMinute(1))
+            assertEquals(team.copy(limits = tokensOnly), store.setLimits(team.id, tokensOnly).ok())
+            assertEquals(team, store.setLimits(team.id, TeamLimits.NONE).ok())
+        }
+
+    @Test
+    fun `limits for an unknown team are TeamNotFound`() =
+        runBlocking {
+            assertEquals(TeamStoreFailure.TeamNotFound, store.setLimits(TeamId(nextId()), MOST).failure())
+        }
+
+    @Test
+    fun `loadSettings returns only the teams with a limit`() =
+        runBlocking {
+            createdTeam()
+            val requests = createdTeam()
+            val tokens = createdTeam()
+            val requestsOnly = TeamLimits(RequestsPerMinute(1), null)
+            val tokensOnly = TeamLimits(null, TokensPerMinute(1))
+            store.setLimits(requests.id, requestsOnly).ok()
+            store.setLimits(tokens.id, tokensOnly).ok()
+
+            assertEquals(
+                setOf(TeamSettings(requests.id, requestsOnly), TeamSettings(tokens.id, tokensOnly)),
+                store.loadSettings().ok().toSet(),
+            )
+        }
+
     private companion object {
+        val MOST = TeamLimits(RequestsPerMinute(1_000_000), TokensPerMinute(1_000_000_000))
         val NOW: Instant = Instant.parse("2026-11-04T12:00:00.123456Z")
         val LATER: Instant = Instant.parse("2026-11-05T12:00:00.654321Z")
     }

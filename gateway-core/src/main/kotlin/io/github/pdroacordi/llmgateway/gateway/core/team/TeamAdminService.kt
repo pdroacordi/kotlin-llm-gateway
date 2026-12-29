@@ -1,7 +1,9 @@
 package io.github.pdroacordi.llmgateway.gateway.core.team
 
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import io.github.pdroacordi.llmgateway.gateway.core.request.UuidV7Generator
+import kotlinx.coroutines.CancellationException
 import java.time.Clock
 import java.time.Instant
 import kotlin.random.Random
@@ -14,6 +16,7 @@ data class CreatedKey(
 /** The admin API's use cases. IDs, times and digests come from here, so the database generates nothing. */
 class TeamAdminService(
     private val store: TeamStorePort,
+    private val settings: TeamSettingsBook,
     private val hasher: KeyHasher,
     private val ids: UuidV7Generator,
     private val secrets: Random,
@@ -23,6 +26,24 @@ class TeamAdminService(
         store.createTeam(Team(TeamId(ids.next()), name, clock.instant()))
 
     suspend fun listTeams(page: PageRequest): StoreResult<Page<Team>> = store.listTeams(page)
+
+    /** Holds on this replica at once, and on another after its next refresh. */
+    suspend fun setLimits(
+        team: TeamId,
+        limits: TeamLimits,
+    ): StoreResult<Team> = store.setLimits(team, limits).also { if (it is StoreResult.Ok) refreshSettings() }
+
+    // Its failure is not this call's: the row is stored, and the periodic refresh reads it or logs what still fails.
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun refreshSettings() {
+        try {
+            settings.refresh()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return
+        }
+    }
 
     /** The only place a plain key exists after it is generated. */
     suspend fun createKey(

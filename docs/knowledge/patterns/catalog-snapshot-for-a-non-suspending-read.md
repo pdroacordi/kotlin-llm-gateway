@@ -4,7 +4,7 @@ type: pattern
 title: Small operator-managed data held whole in one immutable snapshot, so it can be read where nothing may suspend
 status: active
 tags: [caching, coroutines, postgres, startup, resilience]
-related: [systems/cost, patterns/port-fake-proved-by-a-shared-contract-test, bugs/price-add-gives-500-after-storing-the-row, gotchas/blockhound-does-not-watch-dispatchers-default]
+related: [systems/cost, systems/rate-limiting, patterns/port-fake-proved-by-a-shared-contract-test, bugs/price-add-gives-500-after-storing-the-row, gotchas/blockhound-does-not-watch-dispatchers-default]
 created: 2026-12-28
 updated: 2026-12-28
 source_files:
@@ -12,6 +12,8 @@ source_files:
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/cost/PriceCatalog.kt
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/cost/PriceAdminService.kt
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/config/PriceCatalogRefresher.kt
+  - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/config/SnapshotRefresher.kt
+  - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/team/TeamSettingsBook.kt
 ---
 
 ## Summary
@@ -23,7 +25,7 @@ Some data is small, changed by an operator and needed where nothing may suspend,
 - **Snapshot** (`PriceCatalog`): built once from all rows, indexed for the lookup, never changed. A reader takes the reference once and sees one consistent version.
 - **Holder** (`PriceBook.kt:20`): `refresh()` loads and publishes under one `Mutex`. Without it, a periodic load that began before an insert could publish after the load that followed the insert, and hide the new row.
 - **Failure:** a failed refresh keeps the last object, with no maximum age. Before the first load the reference is null, a state the reader must handle (`CATALOG_NOT_LOADED`).
-- **First load** (`PriceCatalogRefresher.kt:39`): in `SmartInitializingSingleton`, so before the server accepts requests, with a deadline after which the start goes on.
+- **First load** (`SnapshotRefresher.kt:34`): in `SmartInitializingSingleton`, so before the server accepts requests, with a deadline after which the start goes on.
 - **Loop:** one coroutine in a scope the bean owns and cancels in `destroy()`. An exception is logged and the loop goes on; one line per change of state, not one per interval.
 - **Local write** (`PriceAdminService.kt:35`): store, then `refresh()`. The refresh's failure is not the write's.
 - **Time in the data:** each row has its start and the lookup compares instants, so a scheduled change needs no refresh and holds at the same moment on every replica that has the row.
@@ -43,3 +45,7 @@ RTE-01's route table is the next candidate.
 - One row that cannot be mapped fails the whole load. Validate at the write.
 - Read the reference once per decision. Two reads can see two versions.
 - BlockHound does not watch `Dispatchers.Default`, so test the load on `Schedulers.parallel()` ([gotcha](../gotchas/blockhound-does-not-watch-dispatchers-default.md)).
+
+## Revision (2026-12-28)
+
+RL-01 is the second use: `TeamSettingsBook` holds the limits of the teams that have any, read before each call and at the end of a stream. The loop moved out of `PriceCatalogRefresher` into `SnapshotRefresher`, which takes a `Snapshot(name, missing, refresh)`; a new snapshot is one bean of it. Its empty state is an empty map, not null, so before the first load only the configured defaults apply (ADR-RL-01-006, [RL-01](../../specs/RL-01-team-rate-limits.md)).

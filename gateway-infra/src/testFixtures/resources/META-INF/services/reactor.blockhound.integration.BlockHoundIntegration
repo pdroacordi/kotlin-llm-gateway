@@ -1,1 +1,2 @@
 io.github.pdroacordi.llmgateway.gateway.infra.otel.SpanQueueBlockHoundIntegration
+io.github.pdroacordi.llmgateway.gateway.infra.redis.RedisWriteBlockHoundIntegration

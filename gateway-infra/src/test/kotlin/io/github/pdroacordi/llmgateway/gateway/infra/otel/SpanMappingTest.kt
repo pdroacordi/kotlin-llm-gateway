@@ -7,6 +7,9 @@ import io.github.pdroacordi.llmgateway.gateway.core.chat.ModelName
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderId
 import io.github.pdroacordi.llmgateway.gateway.core.chat.TokenCount
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Usage
+import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.Admission
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.LimitKind
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys
 import io.github.pdroacordi.llmgateway.gateway.core.trace.AuthScope
@@ -15,6 +18,7 @@ import io.github.pdroacordi.llmgateway.gateway.core.trace.Generation
 import io.github.pdroacordi.llmgateway.gateway.core.trace.ServerResult
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Stage
 import io.github.pdroacordi.llmgateway.gateway.core.trace.StageResult
+import io.github.pdroacordi.llmgateway.gateway.core.trace.toEnding
 import io.opentelemetry.api.trace.SpanKind
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -24,6 +28,7 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /** The whole attribute map every time, so an attribute nobody meant to add fails. */
@@ -53,6 +58,18 @@ class SpanMappingTest {
 
         assertEquals(SpanKind.INTERNAL, SpanMapping.kind(stage))
         assertFacts("auth", expected, failed, SpanMapping.stage(stage, StageResult(ending)))
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("admissions")
+    fun `the rate limit`(
+        result: StageResult,
+        expected: Map<String, Any>,
+        failed: Boolean,
+    ) {
+        assertEquals(SpanKind.INTERNAL, SpanMapping.kind(Stage.RateLimit))
+        assertEquals("rate_limit", SpanMapping.stageName(Stage.RateLimit))
+        assertFacts("rate_limit", expected, failed, SpanMapping.stage(Stage.RateLimit, result))
     }
 
     @ParameterizedTest(name = "{0}")
@@ -232,6 +249,47 @@ class SpanMappingTest {
                 ),
             )
         }
+
+        private fun refused(by: LimitKind): StageResult =
+            StageResult(
+                GatewayError.RateLimited(by, 1.seconds).toEnding(),
+                admission = Admission.Refused(by, 1.seconds, null, null),
+            )
+
+        private fun refusal(kind: String): Map<String, Any> =
+            mapOf(
+                "llmgw.rate_limit.outcome" to "refused",
+                "llmgw.rate_limit.kind" to kind,
+                "llmgw.error.code" to "rate_limit_exceeded",
+            )
+
+        @JvmStatic
+        fun admissions(): List<Arguments> =
+            listOf(
+                Arguments.of(
+                    StageResult(Ending.Passed, admission = Admission.Admitted(null, null)),
+                    mapOf("llmgw.rate_limit.outcome" to "allowed"),
+                    false,
+                ),
+                Arguments.of(refused(LimitKind.REQUESTS), refusal("requests"), false),
+                Arguments.of(refused(LimitKind.TOKENS), refusal("tokens"), false),
+                Arguments.of(
+                    StageResult(Ending.Passed, admission = Admission.Unchecked),
+                    mapOf("llmgw.rate_limit.outcome" to "unchecked"),
+                    false,
+                ),
+                Arguments.of(
+                    StageResult(Ending.Passed, admission = Admission.Unlimited),
+                    emptyMap<String, Any>(),
+                    false,
+                ),
+                Arguments.of(StageResult(Ending.Cancelled), mapOf("llmgw.cancelled" to true), false),
+                Arguments.of(
+                    StageResult(Ending.Crashed),
+                    mapOf("llmgw.error.code" to "internal_error", "error.type" to "internal_error"),
+                    true,
+                ),
+            )
 
         @JvmStatic
         fun modelCallEndings(): List<Arguments> =

@@ -59,6 +59,21 @@ open class PostgresBackedTest : MockBackedTest() {
     protected fun createKey(team: String): JsonNode =
         created("/admin/v1/teams/$team/keys", """{"name":"${uniqueName()}"}""")
 
+    protected fun setLimits(
+        team: String,
+        requests: Long?,
+        tokens: Long? = null,
+    ) {
+        admin
+            .put()
+            .uri("/admin/v1/teams/$team/limits")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"requests_per_minute":$requests,"tokens_per_minute":$tokens}""".encodeToByteArray())
+            .exchange()
+            .expectStatus()
+            .isOk
+    }
+
     protected fun revoke(key: JsonNode) {
         admin
             .post()

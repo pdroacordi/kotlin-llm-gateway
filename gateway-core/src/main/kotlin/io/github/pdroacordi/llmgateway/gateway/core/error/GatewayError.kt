@@ -1,5 +1,8 @@
 package io.github.pdroacordi.llmgateway.gateway.core.error
 
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.LimitKind
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.RequestsPerMinute
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TokensPerMinute
 import kotlin.time.Duration
 
 /**
@@ -118,11 +121,23 @@ sealed interface GatewayError {
                     ErrorCodes.INVALID_REQUEST,
                     "usd_per_million_tokens",
                 )
+            val requestsPerMinuteInvalid = perMinuteInvalid("requests_per_minute", RequestsPerMinute.MAX.toLong())
+            val tokensPerMinuteInvalid = perMinuteInvalid("tokens_per_minute", TokensPerMinute.MAX)
             val unknownMember =
                 InvalidRequest("The body has a member this endpoint does not accept.", ErrorCodes.INVALID_REQUEST)
             val limitInvalid =
                 InvalidRequest("'limit' must be an integer from 1 to 100.", ErrorCodes.INVALID_REQUEST, "limit")
             val afterInvalid = InvalidRequest("'after' must be a UUID.", ErrorCodes.INVALID_REQUEST, "after")
+
+            private fun perMinuteInvalid(
+                name: String,
+                maximum: Long,
+            ): InvalidRequest =
+                InvalidRequest(
+                    "'$name' is required and must be null or an integer from 1 to $maximum.",
+                    ErrorCodes.INVALID_REQUEST,
+                    name,
+                )
 
             /** [name] is a member this API defines, never a client's text. */
             fun rateInvalid(name: String): InvalidRequest =
@@ -176,11 +191,22 @@ sealed interface GatewayError {
 
     /** The gateway refused work it has no room for; nothing reached a provider (ADR-GW-05-011). */
     data class Overloaded(
-        val retryAfter: Duration,
-    ) : GatewayError
+        override val retryAfter: Duration,
+    ) : RetryLater
+
+    /** The team used up its own limit (ADR-026). */
+    data class RateLimited(
+        val by: LimitKind,
+        override val retryAfter: Duration,
+    ) : RetryLater
 
     /** Bugs, non-gateway 5xx and anything untranslated. */
     data object Internal : GatewayError
+}
+
+/** The gateway's own refusal of work it did not start, which can pass later. */
+sealed interface RetryLater : GatewayError {
+    val retryAfter: Duration
 }
 
 /** What a provider call can fail with. RTE-02 decides on these; [toReply] renders them (GW-01 section 4). */

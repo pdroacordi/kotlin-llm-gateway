@@ -100,9 +100,10 @@ class AdminRouteTest(
         val result = post(TEAMS, """{"name":"$name"}""").result(201)
 
         val team = result.tree()
-        assertEquals(setOf("id", "name", "created_at"), team.propertyNames().toSet())
+        assertEquals(setOf("id", "name", "created_at", "rate_limits"), team.propertyNames().toSet())
         assertEquals(name, team.get("name").stringValue())
         assertEquals('7', team.get("id").stringValue()[VERSION_INDEX])
+        assertEquals("""{"requests_per_minute":null,"tokens_per_minute":null}""", team.get("rate_limits").toString())
         Instant.parse(team.get("created_at").stringValue())
         assertEquals("no-store", result.responseHeaders.cacheControl)
         assertEquals(MediaType.APPLICATION_JSON, result.responseHeaders.contentType)

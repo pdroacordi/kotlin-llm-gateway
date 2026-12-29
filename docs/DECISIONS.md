@@ -176,8 +176,8 @@ The project is built with AI coding agents. Without durable docs every session r
 <a id="adr-008"></a>
 ## ADR-008: Redis for rate limits and the exact cache
 
-- **Status:** Proposed (settled by RL-01)
-- **Date:** 2026-11-03
+- **Status:** Accepted
+- **Date:** 2026-11-03, settled 2026-12-28 by RL-01
 
 ### Context
 Limits must hold across replicas with one round trip per decision; the exact cache needs TTLs and fast lookups.
@@ -188,7 +188,19 @@ Limits must hold across replicas with one round trip per decision; the exact cac
 - **C)** In-process limits with gossip: no extra dependency, approximate across replicas.
 
 ### Decision
-To be taken in RL-01, including the algorithm (token bucket, sliding window, GCRA) and the behaviour when Redis is unavailable.
+**A**, for both. Comparison and reasoning in [RL-01](specs/RL-01-team-rate-limits.md), ADR-RL-01-001 to -007.
+
+- **Algorithm:** one bucket per team and limit that fills with use and drains at the limit's rate, up to 5 minutes of debt. Windows tie a refund to the window it came from and forget an overrun; a log grows with traffic; GCRA's absolute time is too coarse for tokens in a Lua double.
+- **Atomicity:** one Lua script per decision, on Redis's own clock.
+- **Unavailable:** limits fail open after at most 100 ms. For the cache, an outage can only be a miss; CACHE-01 details it.
+- **Client:** Lettuce, in `gateway-infra`'s `.redis` only, with no Spring Data Redis.
+- **Why not B:** every call of a team would update one row, and the hot path would wait on the database that auth and the ledger use.
+- **Why not C:** two replicas would let a team have up to twice its limit, and VISION wants limits that are consistent across replicas.
+
+### Consequences
+- Redis holds only state that may be lost: no persistence, and a restart gives each team at most one extra burst. The gateway starts and serves without Redis.
+- Every key of a team carries its ID as the hash tag, so its keys share a Cluster slot. No Cluster client is built (OPS-02).
+- When CACHE-01 sets `maxmemory`, the policy must be an LRU one: `volatile-ttl` would evict the buckets first.
 
 ---
 
@@ -701,6 +713,41 @@ Full options and reasoning in [COST-02](specs/COST-02-usage-ledger.md), ADR-COST
 - A sum over the ledger states how many rows have no cost.
 - The primary key is in time order, because the request ID is a UUIDv7: a period is a range of it, and the table can be partitioned by it.
 - The ledger can be below the provider's invoice: `usage_unknown` rows, estimates and lost events. It is an account of usage, not an invoice.
+
+---
+
+<a id="adr-026"></a>
+## ADR-026: Rate limiting contract
+
+- **Status:** Accepted
+- **Date:** 2026-12-28
+
+### Context
+RL-02, RL-03, RTE-01, RTE-02, CACHE-01, COST-03, AGT-02 and CLI-03 all meet the team's limits. Each needs one answer to: what counts, when it is counted, what a refusal looks like, and what happens when the limiter does not answer.
+
+### Options
+Full options and reasoning in [RL-01](specs/RL-01-team-rate-limits.md), ADR-RL-01-002, -004, -005 and -006. In short:
+- When tokens count: before the call by estimate; after it by usage; reserved and settled.
+- Where: in the services; in the handlers; in a filter before the body.
+- Limiter down: refuse; limit inside each replica; let through.
+- Limits: in the key cache; in Redis; in configuration; on the team's row with a snapshot.
+
+### Decision
+- **Who:** a limit belongs to a team, never to a key. All keys of a team share it.
+- **Requests:** every authenticated `/v1` request counts once, at admission, before the body is read, whatever its result. A refusal does not count.
+- **Tokens:** `totalTokens` of each provider call that has tokens in the ledger ([ADR-025](#adr-025)), cached input included, charged once after the call from `CallMeter`'s event. A charge is never retried and never delays a reply. RL-02 puts a reservation in front of it.
+- **Refusal:** 429, `code` `rate_limit_exceeded`, `type` `requests` or `tokens`, with `retry-after`. The provider's 429 keeps `upstream_rate_limited`.
+- **Headers:** OpenAI's `x-ratelimit-*` on every `/v1` reply of a team that has the limit. Absent means not known.
+- **Outage:** the limiter fails open.
+- **Limits:** columns on `teams`, null for the configured default, which is off. They reach the hot path as a snapshot, so a change takes up to `llmgw.team-settings.refresh-interval` on another replica.
+
+### Consequences
+- Until RL-02, a token limit can be overshot by the tokens of every call in flight. The request limit is exact, so the two are set together.
+- RTE-02: a retry or fallback counts no second request, and its tokens count if it was billed.
+- CACHE-01: a hit counts one request and no tokens, with no code for it.
+- RTE-01: `GET /v1/models` counts as a request unless RTE-01 excludes it.
+- COST-03: budgets are not limits. They need their own store and their own answer to an outage.
+- An agent's calls spend its team's limits (ADR-011), so AGT-02 honours `retry-after`.
 
 ---
 

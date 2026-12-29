@@ -2,6 +2,8 @@ package io.github.pdroacordi.llmgateway.gateway.core.team
 
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.RequestsPerMinute
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import io.github.pdroacordi.llmgateway.gateway.core.request.UuidV7Generator
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -19,7 +21,9 @@ class TeamAdminServiceTest {
     private val store = InMemoryTeamStore()
     private val hasher = KeyHasher(TestKeys.HMAC_SECRET.encodeToByteArray(), SECRET_VERSION)
     private val clock = Clock.fixed(NOW, ZoneOffset.UTC)
-    private val service = TeamAdminService(store, hasher, UuidV7Generator(clock, Random(1)), Random(2), clock)
+    private val settings = TeamSettingsBook(store)
+    private val service =
+        TeamAdminService(store, settings, hasher, UuidV7Generator(clock, Random(1)), Random(2), clock)
 
     private fun <T> StoreResult<T>.ok(): T = (this as StoreResult.Ok).value
 
@@ -163,7 +167,40 @@ class TeamAdminServiceTest {
             )
         }
 
+    @Test
+    fun `limits are stored and hold here at once`() =
+        runTest {
+            val team = team()
+
+            assertEquals(team.copy(limits = LIMITS), service.setLimits(team.id, LIMITS).ok())
+
+            assertEquals(LIMITS, settings.limits(team.id))
+        }
+
+    @Test
+    fun `limits for an unknown team are the store's failure`() =
+        runTest {
+            val failure = service.setLimits(TestKeys.TEAM_ID, LIMITS)
+
+            assertEquals(StoreResult.Failed(TeamStoreFailure.TeamNotFound), failure)
+        }
+
+    @Test
+    fun `a refresh that breaks after the write does not fail the call`() =
+        runTest {
+            val team = team()
+            val breaking =
+                object : TeamStorePort by store {
+                    override suspend fun loadSettings(): StoreResult<List<TeamSettings>> = error("a bug")
+                }
+            val book = TeamSettingsBook(breaking)
+            val service = TeamAdminService(breaking, book, hasher, UuidV7Generator(clock, Random(1)), Random(2), clock)
+
+            assertEquals(LIMITS, service.setLimits(team.id, LIMITS).ok().limits)
+        }
+
     private companion object {
+        val LIMITS = TeamLimits(RequestsPerMinute(7), null)
         val NOW: Instant = Instant.parse("2026-11-04T12:00:00Z")
         const val SECRET_VERSION: Short = 3
 

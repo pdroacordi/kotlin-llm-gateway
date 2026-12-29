@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.error
 
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.LimitKind
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -14,7 +15,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
-// One case per row of FND-04 section 4, "Implemented by FND-04", of GW-01, GW-04, GW-05, COST-01 and COST-02 section 4.
+// One case per row of FND-04 section 4, "Implemented by FND-04", and of section 4 of GW-01, GW-04, GW-05, COST-01,
+// COST-02 and RL-01.
 class ErrorReplyTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
@@ -276,6 +278,28 @@ class ErrorReplyTest {
                         null,
                         "gateway_overloaded",
                         mapOf("retry-after" to "7", "retry-after-ms" to "7000"),
+                    ),
+                ),
+                Arguments.of(
+                    named("no request left", GatewayError.RateLimited(LimitKind.REQUESTS, 5001.milliseconds)),
+                    ErrorReply(
+                        429,
+                        "Your team reached its limit of requests per minute; retry later.",
+                        "requests",
+                        null,
+                        "rate_limit_exceeded",
+                        mapOf("retry-after" to "6", "retry-after-ms" to "5001"),
+                    ),
+                ),
+                Arguments.of(
+                    named("no token left", GatewayError.RateLimited(LimitKind.TOKENS, 1.milliseconds)),
+                    ErrorReply(
+                        429,
+                        "Your team reached its limit of tokens per minute; retry later.",
+                        "tokens",
+                        null,
+                        "rate_limit_exceeded",
+                        mapOf("retry-after" to "1", "retry-after-ms" to "1"),
                     ),
                 ),
                 Arguments.of(

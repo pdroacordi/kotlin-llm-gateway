@@ -16,9 +16,9 @@ Mermaid inside Markdown, one diagram per file. GitHub renders them; there is no 
 |---|---|---|
 | [container-overview](container-overview.md) | Services, stores and external providers | 2026-12-28 (target) |
 | [container-modules](container-modules.md) | The Gradle module graph | 2026-12-28 (built) |
-| [sequence-chat-completion](sequence-chat-completion.md) | The request pipeline of `/v1/chat/completions`, with auth, metering and the usage event | 2026-12-28 (target) |
+| [sequence-chat-completion](sequence-chat-completion.md) | The request pipeline of `/v1/chat/completions`, with auth, rate limits, metering and the usage event | 2026-12-28 (target) |
 | [sequence-anthropic-stream](sequence-anthropic-stream.md) | A stream through the Anthropic adapter, with the first chunk held | 2026-11-04 (built) |
 | [sequence-agent-run](sequence-agent-run.md) | An agent run with tool calls, persisted step by step | 2026-11-03 (target) |
-| [er-teams-and-keys](er-teams-and-keys.md) | The `teams` and `team_keys` tables | 2026-11-04 (built) |
+| [er-teams-and-keys](er-teams-and-keys.md) | The `teams` and `team_keys` tables, with the limits | 2026-12-28 (built) |
 | [er-prices](er-prices.md) | The `model_prices` table | 2026-12-28 (built) |
 | [er-usage-ledger](er-usage-ledger.md) | The `usage_ledger` table | 2026-12-28 (built) |

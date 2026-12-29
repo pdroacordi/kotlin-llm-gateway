@@ -3,9 +3,11 @@ package io.github.pdroacordi.llmgateway.gateway.app.config
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CallMeter
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CostCalculator
 import io.github.pdroacordi.llmgateway.gateway.core.cost.UsageLedgerPort
+import io.github.pdroacordi.llmgateway.gateway.core.cost.UsageSinks
 import io.github.pdroacordi.llmgateway.gateway.infra.ledger.BufferedUsageSink
 import io.github.pdroacordi.llmgateway.gateway.infra.ledger.BufferedUsageSinkConfig
 import io.github.pdroacordi.llmgateway.gateway.infra.postgres.PostgresUsageLedger
+import io.github.pdroacordi.llmgateway.gateway.infra.ratelimit.BufferedTokenCharges
 import io.r2dbc.spi.ConnectionFactory
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -40,7 +42,8 @@ class UsageLedgerConfiguration {
     @Bean
     fun callMeter(
         calculator: CostCalculator,
-        sink: BufferedUsageSink,
+        ledger: BufferedUsageSink,
+        charges: BufferedTokenCharges,
         clock: Clock,
-    ): CallMeter = CallMeter(calculator, sink, clock)
+    ): CallMeter = CallMeter(calculator, UsageSinks(ledger, charges::record), clock)
 }

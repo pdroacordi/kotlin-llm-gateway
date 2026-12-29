@@ -8,7 +8,7 @@ related: [gotchas/spring-coroutine-handlers-resume-on-default-executor-after-del
 created: 2026-12-28
 updated: 2026-12-28
 source_files:
-  - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/config/PriceCatalogRefresher.kt
+  - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/config/SnapshotRefresher.kt
   - gateway-app/src/integrationTest/kotlin/io/github/pdroacordi/llmgateway/gateway/app/admin/PricesEndToEndTest.kt
 ---
 
@@ -23,4 +23,4 @@ With BlockHound 1.0.18 and kotlinx-coroutines 1.11.0 as this project wires them,
 
 ## How to handle it
 
-Run the code under test on a thread BlockHound watches, as `PricesEndToEndTest` does with `Schedulers.parallel().asCoroutineDispatcher()`. This covers what is called, such as `PriceBook.refresh`, not the lines of the loop in `PriceCatalogRefresher`; review those by eye.
+Run the code under test on a thread BlockHound watches, as `PricesEndToEndTest` does with `Schedulers.parallel().asCoroutineDispatcher()`. This covers what is called, such as `PriceBook.refresh`, not the lines of the loop in `SnapshotRefresher`; review those by eye.

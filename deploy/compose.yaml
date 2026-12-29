@@ -41,7 +41,7 @@ services:
 
   redis:
     image: redis:8.10.3-trixie
-    # Soft state by design: no persistence. maxmemory and eviction belong to RL-01 and CACHE-01.
+    # Soft state by design: no persistence. maxmemory and eviction belong to CACHE-01.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
       - "127.0.0.1:${LLMGW_REDIS_PORT:-6390}:6379"

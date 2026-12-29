@@ -4,7 +4,7 @@ type: system
 title: Observability: one trace per request, typed stage facts in core, one OpenTelemetry adapter that exports OTLP and fails open
 status: active
 tags: [tracing, opentelemetry, genai, otlp, logging, leaks, blockhound, coroutines]
-related: [patterns/explicit-trace-with-typed-stage-facts, patterns/request-context-coroutine-element, patterns/cold-event-flow-commits-at-first-frame, patterns/one-error-funnel, systems/request-context-and-errors, systems/provider-adapters, systems/auth-and-teams, systems/local-stack, bugs/silenced-batch-processor-logger-hides-dropped-spans, bugs/reporting-span-exporter-logs-every-flap-of-the-collector, bugs/span-no-leak-test-never-sends-the-admin-key, gotchas/netty-adaptive-allocator-parks-while-it-expands-its-magazines, gotchas/reactor-netty-close-completes-the-write-mono-normally, gotchas/jaeger-2-22-legacy-search-api-404-breaks-grafana-health]
+related: [patterns/explicit-trace-with-typed-stage-facts, patterns/request-context-coroutine-element, patterns/cold-event-flow-commits-at-first-frame, patterns/one-error-funnel, systems/request-context-and-errors, systems/provider-adapters, systems/auth-and-teams, systems/rate-limiting, systems/local-stack, bugs/silenced-batch-processor-logger-hides-dropped-spans, bugs/reporting-span-exporter-logs-every-flap-of-the-collector, bugs/span-no-leak-test-never-sends-the-admin-key, gotchas/netty-adaptive-allocator-parks-while-it-expands-its-magazines, gotchas/reactor-netty-close-completes-the-write-mono-normally, gotchas/jaeger-2-22-legacy-search-api-404-breaks-grafana-health]
 created: 2026-12-28
 updated: 2026-12-28
 source_files:
@@ -16,6 +16,7 @@ source_files:
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/embedding/EmbeddingService.kt
   - gateway-infra/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/infra/otel/OtelTracing.kt
   - gateway-infra/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/infra/otel/SpanMapping.kt
+  - gateway-infra/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/infra/otel/OwnStageMapping.kt
   - gateway-infra/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/infra/otel/Attributes.kt
   - gateway-infra/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/infra/otel/SafeLabel.kt
   - gateway-infra/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/infra/otel/ReportingSpanExporter.kt
@@ -45,16 +46,18 @@ Every request that reaches WebFlux, `/actuator/**` excepted, is one trace: a ser
 
 ## How it works
 
-- **Core port** (`core/trace`). `RequestTracer.begin` gives a `ServerTrace`, which is a `RequestTrace`. `RequestTrace.begin(stage)` gives a `StageSpan`, ended with a `StageResult`: an `Ending` (`Passed`, `Failed(status, code)`, `Cancelled`, `Crashed`) and, for a model call, a `Generation`. A `suspend` stage uses the inline helper `trace.stage(Stage.X, ::toResult) { ... }` (`RequestTracer.kt:64`), which records a cancellation or a bug and catches neither. `Untraced` is for code outside a request, such as a unit test.
+- **Core port** (`core/trace`). `RequestTracer.begin` gives a `ServerTrace`, which is a `RequestTrace`. `RequestTrace.begin(stage)` gives a `StageSpan`, ended with a `StageResult`: an `Ending` (`Passed`, `Failed(status, code)`, `Cancelled`, `Crashed`) and, for a model call, a `Generation`, or for `rate_limit` the `Admission`. A `suspend` stage uses the inline helper `trace.stage(Stage.X, ::toResult) { ... }` (`RequestTracer.kt:64`), which records a cancellation or a bug and catches neither. `Untraced` is for code outside a request, such as a unit test.
 - **Server span** (`ServerSpanDecorator.kt:15`). An `HttpHandlerDecoratorFactory`, outside the filters and the error mapper, so it sees the final status, a 404 and a cancel (ADR-OBS-01-003). It begins on subscription and ends in `doFinally`. It puts a `ServerSpan` in the Reactor context, which `RequestContextWebFilter` alone reads and puts on `RequestContext`. `ServerSpan` collects what the request learns: request ID and exchange (filter), team (`AuthWebFilter`), error code (the mapper, and `ChatHandler.end` for a stream that fails after a 200).
-- **Stages.** `AuthWebFilter` wraps `authenticate` and `check`, not the chain. `ChatCompletionService` and `EmbeddingService` wrap the port call. A stream's span opens inside the cold flow, after `resolve` and before `port.stream` (`ChatCompletionService.kt:87`), so a client that leaves before the body is subscribed leaves no model-call span.
-- **Adapter** (`OtelTracing.kt:64`). The SDK, wired by hand (ADR-OBS-01-002). The parent is held by the span object. Attributes are written at the end, so a refused model name is never written first. `BatchSpanProcessor` queues ended spans and a daemon thread POSTs them as protobuf.
+- **Stages.** `AuthWebFilter` wraps `authenticate` and `check`, not the chain. `RateLimitWebFilter` wraps `admit`, and only for a team that has a limit. `ChatCompletionService` and `EmbeddingService` wrap the port call. A stream's span opens inside the cold flow, after `resolve` and before `port.stream` (`ChatCompletionService.kt:87`), so a client that leaves before the body is subscribed leaves no model-call span.
+- **Adapter** (`OtelTracing.kt:66`). The SDK, wired by hand (ADR-OBS-01-002). The parent is held by the span object. Attributes are written at the end, so a refused model name is never written first. `BatchSpanProcessor` queues ended spans and a daemon thread POSTs them as protobuf.
 - **Start and stop** (`TracingConfiguration.kt:16`). `warmUp()` runs every stage and ending through throwaway tracers before the server accepts requests, so no class or service provider loads on an event loop. Spring calls `close()`, which flushes.
 
 | Request | Spans |
 |---|---|
 | Chat, stream or not | server, `auth`, `chat {model}` |
 | Embeddings | server, `auth`, `embeddings {model}` |
+| Any `/v1` request of a team that has a limit | the row that applies, plus `rate_limit` after `auth` |
+| Refused by the rate limit | server, `auth`, `rate_limit` |
 | Admin | server, `auth` |
 | Under `/v1` or `/admin`: a 401, a 503 from the team store, 404, 405, a bad body, embeddings refused by the budget | server, `auth` |
 | No adapter for the model, or a member the adapter refuses | server, `auth`, and the model-call span with `error.type`, with no upstream call |
@@ -65,11 +68,12 @@ Every request that reaches WebFlux, `/actuator/**` excepted, is one trace: a ser
 |---|---|---|
 | server, `{method} {route}` | SERVER | `http.request.method`, `url.scheme`, `http.route`, `http.response.status_code`, `http.response.header.x-request-id`, `llmgw.team.id`, `llmgw.error.code`, `error.type`, `llmgw.client.disconnected` |
 | `auth` | INTERNAL | `llmgw.auth.scope` (`team`, `admin`), `llmgw.error.code`, `error.type`, `llmgw.cancelled` |
+| `rate_limit` | INTERNAL | `llmgw.rate_limit.outcome` (`allowed`, `refused`, `unchecked`), `llmgw.rate_limit.kind` (`requests`, `tokens`) and `llmgw.error.code` when refused, `error.type`, `llmgw.cancelled` |
 | `chat {model}`, `embeddings {model}` | CLIENT | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens` (above 0), `llmgw.usage.estimated`, `llmgw.deployment.id`, `error.type`, `llmgw.cancelled` |
 | `chat` only | | `gen_ai.request.stream`, `gen_ai.response.id`, `gen_ai.response.finish_reasons` (`error` for a reason that never arrived), `gen_ai.usage.output_tokens`, `gen_ai.response.time_to_first_chunk` (s) |
 
 - **Names.** The route is the matched pattern. With none the name is the method, so a 401 is `GET` or `POST`: auth refuses before the route is matched. A 405 has its route. An unknown method is `HTTP`, with `http.request.method` `_OTHER`.
-- **Status.** `Error` on the server span for a 5xx or a failure after commit, on `auth` for a 5xx or a crash, on a model call for any failure. A 4xx leaves the server span and `auth` unset. A cancellation is unset, with `llmgw.cancelled` on the stage. No description or exception is recorded. `error.type` is the ADR-015 code; on the server span it is the status when a 5xx has no code.
+- **Status.** `Error` on the server span for a 5xx or a failure after commit, on `auth` for a 5xx or a crash, on `rate_limit` for a crash only, on a model call for any failure. A 4xx leaves the server span and `auth` unset. A refusal leaves `rate_limit` unset because it is the stage working, and `unchecked` because the call goes on. A cancellation is unset, with `llmgw.cancelled` on the stage. No description or exception is recorded. `error.type` is the ADR-015 code; on the server span it is the status when a 5xx has no code.
 - **`SafeLabel`** (`SafeLabel.kt:8`): 1 to 128 characters of `A-Z a-z 0-9 . _ : / @ + -`, starting with a letter or digit, with no part that starts with `sk-` or `llmgw_`; anything else is `_other`. On `model_not_found` the model is left out of the name and the attributes. `SpanLimits` cuts every attribute at 256 characters.
 - **Tokens.** Provider usage, or the estimate with `llmgw.usage.estimated`. A stream that fails before it starts has none, since an estimate would suggest that the provider worked.
 - **Time to first chunk** runs from the port call to the first content or tool-call text, so OpenAI's role-only first chunk does not count. It is not `ttftMs` of the stream log ([glossary](../../GLOSSARY.md)).
@@ -80,7 +84,7 @@ A stage gets a span when it does I/O or takes a policy decision about the reques
 
 1. Add a failing row to `SpanMappingTest`.
 2. Add a `Stage` variant in core, and a field on `StageResult` only if the stage has facts of its own. Facts are numbers, enums and value classes, never a `String` from a client or provider.
-3. Add its branches in `SpanMapping` (`kind`, `stageName`, `stage`), and its attribute names in `Attributes`. Each `when` is exhaustive, so the build fails without them.
+3. Add its branches in `SpanMapping` (`kind`, `stageName`, `stage`), with the facts of a stage that calls no provider in `OwnStageMapping`, and its attribute names in `Attributes`. Each `when` is exhaustive, so the build fails without them.
 4. Add the stage to `OtelTracing.rehearse`: its list is written by hand, and nothing fails if a stage is missing until a class loads on an event loop.
 5. Call `trace.stage(Stage.X, ::toResult) { port.call(...) }`. `toResult` must not throw: its exception would replace the value.
 
@@ -105,7 +109,7 @@ Fails open: no case below changes a response.
 - **A stopped collector looks slow.** The WARN names `java.io.InterruptedIOException`, a timeout class (OBS-04).
 - **Sampling below 1.0:** a logged `traceId` may have no trace.
 - **A secret of no known shape in `model`** is recorded if it passes `SafeLabel` and the call does not end in `model_not_found`. Accepted.
-- **No spans inside an adapter**, Postgres or the embeddings lane, and none per retry (RTE-02). A ledger append has none either: it serves many requests and runs after them. The request ID joins a ledger row to its trace ([cost](cost.md)).
+- **No spans inside an adapter**, Postgres or the embeddings lane, and none per retry (RTE-02). A ledger append and a token charge have none either: each serves many requests and runs after them. The request ID joins a ledger row to its trace ([cost](cost.md)).
 
 ## Configuration
 

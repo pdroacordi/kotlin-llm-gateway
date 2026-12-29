@@ -7,6 +7,8 @@ import io.github.pdroacordi.llmgateway.gateway.core.chat.ModelName
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderId
 import io.github.pdroacordi.llmgateway.gateway.core.chat.TokenCount
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Usage
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.Admission
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.LimitKind
 import io.github.pdroacordi.llmgateway.gateway.core.trace.AuthScope
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Ending
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Generation
@@ -273,12 +275,14 @@ class OtelTracing internal constructor(
             val generation = Generation("warm-up", deployment.model, listOf(FinishReason("stop")), usage, 1.seconds)
             val stages =
                 AuthScope.entries.map(Stage::Authentication) +
+                    Stage.RateLimit +
                     Stage.Chat(deployment, stream = true) +
                     Stage.Embeddings(deployment)
             val endings =
                 listOf(Ending.Passed, Ending.Failed(WARM_UP_STATUS, "warm_up"), Ending.Cancelled, Ending.Crashed)
             val trace = tracing.begin("GET", "http", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
-            stages.forEach { stage -> endings.forEach { trace.begin(stage).end(StageResult(it, generation)) } }
+            val refused = Admission.Refused(LimitKind.TOKENS, 1.seconds, null, null)
+            stages.forEach { stage -> endings.forEach { trace.begin(stage).end(StageResult(it, generation, refused)) } }
             trace.end(ServerResult(WARM_UP_STATUS, "/warm-up", null, null, "warm_up", disconnected = true))
         }
     }

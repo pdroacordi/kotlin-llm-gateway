@@ -2,9 +2,11 @@ package io.github.pdroacordi.llmgateway.gateway.app
 
 import io.github.pdroacordi.llmgateway.gateway.app.chat.FakeChatModelPort
 import io.github.pdroacordi.llmgateway.gateway.app.embedding.FakeEmbeddingModelPort
+import io.github.pdroacordi.llmgateway.gateway.app.ratelimit.LimitedTeams
 import io.github.pdroacordi.llmgateway.gateway.app.request.GatewayHeaders
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderStreamEvent
 import io.github.pdroacordi.llmgateway.gateway.core.cost.InMemoryUsageLedger
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.InMemoryRateLimiter
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestIdGenerator
 import io.github.pdroacordi.llmgateway.gateway.core.team.KeyHasher
 import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys
@@ -54,7 +56,7 @@ import kotlin.uuid.Uuid
 )
 @ExtendWith(OutputCaptureExtension::class)
 class BlockHoundIntegrationTest(
-    @LocalServerPort port: Int,
+    @LocalServerPort private val port: Int,
     @Autowired private val ids: RequestIdGenerator,
     @Autowired private val clock: ThreadRecordingClock,
     @Autowired private val provider: FakeChatModelPort,
@@ -180,6 +182,27 @@ class BlockHoundIntegrationTest(
     }
 
     @Test
+    fun `a limited team's calls pass BlockHound, the admitted, the refused and the unchecked`(
+        @Autowired limiter: InMemoryRateLimiter,
+    ) {
+        val teams = LimitedTeams(port)
+        val key = teams.team(requests = 1000, tokens = 1_000_000_000).key
+        val statuses =
+            Flux
+                .range(0, REQUESTS)
+                .doOnNext { if (it == REQUESTS * 3 / 4) limiter.available = false }
+                .flatMap({ chat("Bearer $key") }, CONCURRENCY)
+                .map { it.statusCode.value() }
+                .collectList()
+                .block(BLOCK_LIMIT)
+                .orEmpty()
+        limiter.available = true
+
+        assertEquals(REQUESTS, statuses.size)
+        assertEquals(setOf(200, 429), statuses.toSet())
+    }
+
+    @Test
     fun `2000 embedding calls over real sockets at concurrency 32 pass BlockHound, from the first request on`() {
         val statuses =
             Flux
@@ -289,10 +312,11 @@ class BlockHoundIntegrationTest(
         assertTrue(thread != null && Schedulers.isNonBlockingThread(thread)) { thread?.name.orEmpty() }
     }
 
-    private fun chat(): Mono<ResponseEntity<Void>> =
+    private fun chat(authorization: String = TestKeys.BEARER): Mono<ResponseEntity<Void>> =
         client
             .post()
             .uri("/v1/chat/completions")
+            .headers { it.set("Authorization", authorization) }
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue("""{"model":"mock-chat","messages":[{"role":"user","content":"Hi"}],"temperature":0.7}""")
             .exchangeToMono { it.toBodilessEntity() }

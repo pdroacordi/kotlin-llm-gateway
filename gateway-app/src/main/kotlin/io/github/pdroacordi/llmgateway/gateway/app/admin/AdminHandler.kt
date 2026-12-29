@@ -30,6 +30,14 @@ class AdminHandler(
         return writer.ok(writer.list(page, { it.id.toString() }, writer::team))
     }
 
+    suspend fun setLimits(request: ServerRequest): ServerResponse {
+        val id = AdminRequestReader.teamId(request)
+        val team = service.setLimits(id, AdminRequestReader.limits(request.readJsonObject(trees))).orThrow()
+        val (requests, tokens) = team.limits
+        log.info("Team limits set: team={} requests={} tokens={}", id, requests?.value, tokens?.value)
+        return writer.ok(writer.team(team))
+    }
+
     suspend fun createKey(request: ServerRequest): ServerResponse {
         val team = AdminRequestReader.teamId(request)
         val new = AdminRequestReader.newKey(request.readJsonObject(trees))

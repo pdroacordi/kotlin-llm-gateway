@@ -1,6 +1,6 @@
 # Module graph
 
-Updated: 2026-12-28 (built modules; OBS-01 added `.otel` to `gateway-infra`, COST-01 `.cost` to `gateway-core`, COST-02 `.ledger` to `gateway-infra`; no new edge)
+Updated: 2026-12-28 (built modules; OBS-01 added `.otel` to `gateway-infra`, COST-01 `.cost` to `gateway-core`, COST-02 `.ledger` to `gateway-infra`, RL-01 `.ratelimit` to `gateway-core` and `.redis` and `.ratelimit` to `gateway-infra`; no new edge)
 
 ```mermaid
 flowchart LR
@@ -21,6 +21,6 @@ flowchart LR
 ```
 
 - A solid arrow is a compile dependency, and it points inward (ADR-005). A dashed one is a test, tool or HTTP relation, or a planned module.
-- In `gateway-app`'s `main` only `.config` names `.gateway.infra` (ARCH-12): `TeamStoreConfiguration` the team store, `PriceConfiguration` the price store, `UsageLedgerConfiguration` the usage ledger and its buffered sink, `TracingConfiguration` and `TracingProperties` the OpenTelemetry adapter.
-- `gateway-core`'s `testFixtures` (`InMemoryTeamStore`, `TeamStoreContract`, `TestKeys`, `InMemoryPriceStore`, `PriceStoreContract`, `TestPrices`, `InMemoryUsageLedger`, `UsageLedgerContract`, `RecordingUsageSink`) serve the test suites of `gateway-app`, `gateway-providers` and `gateway-infra`; those of `gateway-infra` (`RecordingTracing`) serve `gateway-app`'s.
+- In `gateway-app`'s `main` only `.config` names `.gateway.infra` (ARCH-12): `TeamStoreConfiguration` the team store, `PriceConfiguration` the price store, `UsageLedgerConfiguration` the usage ledger, its buffered sink and the token charges, `RateLimitConfiguration` and `RedisProperties` the Redis limiter and the token charges, `TracingConfiguration` and `TracingProperties` the OpenTelemetry adapter.
+- `gateway-core`'s `testFixtures` (`InMemoryTeamStore`, `TeamStoreContract`, `TestKeys`, `InMemoryPriceStore`, `PriceStoreContract`, `TestPrices`, `InMemoryUsageLedger`, `UsageLedgerContract`, `RecordingUsageSink`, `InMemoryRateLimiter`, `RateLimiterContract`) serve the test suites of `gateway-app`, `gateway-providers` and `gateway-infra`; those of `gateway-infra` (`RecordingTracing`) serve `gateway-app`'s.
 - `mock-provider` and `test-support` import nothing of ours.

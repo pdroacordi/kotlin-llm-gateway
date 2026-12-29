@@ -2,7 +2,11 @@ package io.github.pdroacordi.llmgateway.gateway.app.admin
 
 import io.github.pdroacordi.llmgateway.gateway.app.error.GatewayErrorException
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
+import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError.InvalidRequest
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.RequestsPerMinute
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TokensPerMinute
 import io.github.pdroacordi.llmgateway.gateway.core.team.PageRequest
 import io.github.pdroacordi.llmgateway.gateway.core.team.ResourceName
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamId
@@ -13,7 +17,7 @@ import java.time.Instant
 import kotlin.jvm.optionals.getOrNull
 import kotlin.uuid.Uuid
 
-/** The validation table of GW-04 section 4. No failure quotes a value. */
+/** The validation tables of GW-04 and RL-01 section 4. No failure quotes a value. */
 internal object AdminRequestReader {
     data class NewKey(
         val name: ResourceName,
@@ -34,6 +38,33 @@ internal object AdminRequestReader {
             name = name(body),
             expiresAt = body.get(EXPIRES_AT).instantOrNull(GatewayError.InvalidRequest.expiresAtInvalid),
         )
+    }
+
+    fun limits(body: ObjectNode): TeamLimits {
+        body.refuseOtherMembers(setOf(REQUESTS_PER_MINUTE, TOKENS_PER_MINUTE))
+        val requests =
+            perMinute(
+                body,
+                REQUESTS_PER_MINUTE,
+                RequestsPerMinute.MAX.toLong(),
+                InvalidRequest.requestsPerMinuteInvalid,
+            )
+        val tokens =
+            perMinute(body, TOKENS_PER_MINUTE, TokensPerMinute.MAX, InvalidRequest.tokensPerMinuteInvalid)
+        return TeamLimits(requests?.let { RequestsPerMinute(it.toInt()) }, tokens?.let(::TokensPerMinute))
+    }
+
+    // Null only when the member is JSON null: a missing one could lift a limit in silence.
+    private fun perMinute(
+        body: ObjectNode,
+        name: String,
+        maximum: Long,
+        invalid: InvalidRequest,
+    ): Long? {
+        val node = body.get(name) ?: throw GatewayErrorException(invalid)
+        if (node.isNull) return null
+        val value = node.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.longValue()
+        return value?.takeIf { it in 1..maximum } ?: throw GatewayErrorException(invalid)
     }
 
     fun page(request: ServerRequest): PageRequest {

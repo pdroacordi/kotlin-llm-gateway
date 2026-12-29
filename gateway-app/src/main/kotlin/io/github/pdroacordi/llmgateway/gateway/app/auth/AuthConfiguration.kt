@@ -5,6 +5,7 @@ import io.github.pdroacordi.llmgateway.gateway.core.team.KeyHasher
 import io.github.pdroacordi.llmgateway.gateway.core.team.OperatorAuthenticator
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamAdminService
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamAuthenticator
+import io.github.pdroacordi.llmgateway.gateway.core.team.TeamSettingsBook
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamStorePort
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -63,10 +64,11 @@ class AuthConfiguration {
     @Bean
     fun teamAdminService(
         store: TeamStorePort,
+        settings: TeamSettingsBook,
         hasher: KeyHasher,
         clock: Clock,
     ): TeamAdminService {
         val random = seededKeyDrbg().asKotlinRandom()
-        return TeamAdminService(store, hasher, UuidV7Generator(clock, random), random, clock)
+        return TeamAdminService(store, settings, hasher, UuidV7Generator(clock, random), random, clock)
     }
 }

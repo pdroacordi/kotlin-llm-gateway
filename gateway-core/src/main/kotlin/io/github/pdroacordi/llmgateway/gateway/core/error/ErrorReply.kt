@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.error
 
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.LimitKind
 import io.github.pdroacordi.llmgateway.gateway.core.request.RequestId
 import kotlin.time.Duration
 import kotlin.time.DurationUnit
@@ -20,6 +21,8 @@ object ErrorTypes {
     const val INVALID_REQUEST = "invalid_request_error"
     const val SERVER_ERROR = "server_error"
     const val RATE_LIMIT = "rate_limit_error"
+    const val REQUESTS = "requests"
+    const val TOKENS = "tokens"
 }
 
 /** Stable discriminators; a shipped (status, type, code) row never changes (ADR-015). */
@@ -53,6 +56,7 @@ object ErrorCodes {
     const val KEY_NOT_FOUND = "key_not_found"
     const val TEAM_NAME_TAKEN = "team_name_taken"
     const val KEY_NAME_TAKEN = "key_name_taken"
+    const val RATE_LIMIT_EXCEEDED = "rate_limit_exceeded"
 }
 
 internal object HttpStatuses {
@@ -155,8 +159,8 @@ private val UNREADABLE =
     )
 
 /**
- * The section 4 tables of FND-04, GW-01, GW-04, GW-05, COST-01 and COST-02. Exhaustive, so a new variant does not
- * compile without its row.
+ * The section 4 tables of FND-04, GW-01, GW-04, GW-05, COST-01, COST-02 and RL-01. Exhaustive, so a new variant does
+ * not compile without its row.
  */
 fun GatewayError.toReply(requestId: RequestId): ErrorReply =
     when (this) {
@@ -205,8 +209,8 @@ fun GatewayError.toReply(requestId: RequestId): ErrorReply =
             clientError(status, "The request was rejected with HTTP status $status.", code = null)
         }
 
-        is GatewayError.Overloaded -> {
-            OVERLOADED.reply(requestId, retryHeaders(retryAfter))
+        is RetryLater -> {
+            retryLaterReply(this, requestId)
         }
 
         GatewayError.Internal -> {
@@ -229,6 +233,31 @@ fun GatewayError.toReply(requestId: RequestId): ErrorReply =
             providerReply(this, requestId)
         }
     }
+
+private fun retryLaterReply(
+    refusal: RetryLater,
+    requestId: RequestId,
+): ErrorReply =
+    when (refusal) {
+        is GatewayError.Overloaded -> OVERLOADED.reply(requestId, retryHeaders(refusal.retryAfter))
+        is GatewayError.RateLimited -> rateLimitedReply(refusal)
+    }
+
+private fun rateLimitedReply(refusal: GatewayError.RateLimited): ErrorReply {
+    val kind =
+        when (refusal.by) {
+            LimitKind.REQUESTS -> ErrorTypes.REQUESTS
+            LimitKind.TOKENS -> ErrorTypes.TOKENS
+        }
+    return ErrorReply(
+        status = HttpStatuses.TOO_MANY_REQUESTS,
+        message = "Your team reached its limit of $kind per minute; retry later.",
+        type = kind,
+        param = null,
+        code = ErrorCodes.RATE_LIMIT_EXCEEDED,
+        headers = retryHeaders(refusal.retryAfter),
+    )
+}
 
 private fun costStoreRow(failure: CostStoreFailure): ServerFailureRow =
     when (failure) {

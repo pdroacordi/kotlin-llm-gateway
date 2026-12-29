@@ -1,37 +1,37 @@
 package io.github.pdroacordi.llmgateway.gateway.infra.postgres
 
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.RequestsPerMinute
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TokensPerMinute
 import io.github.pdroacordi.llmgateway.gateway.core.team.KeyDigest
-import io.github.pdroacordi.llmgateway.gateway.core.team.Page
-import io.github.pdroacordi.llmgateway.gateway.core.team.PageRequest
 import io.github.pdroacordi.llmgateway.gateway.core.team.ResourceName
 import io.github.pdroacordi.llmgateway.gateway.core.team.Team
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamId
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamKey
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamKeyId
 import io.r2dbc.spi.Readable
-import org.springframework.r2dbc.core.DatabaseClient
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.HexFormat
 import java.util.UUID
 import kotlin.uuid.Uuid
-import kotlin.uuid.toJavaUuid
 import kotlin.uuid.toKotlinUuid
 
-// Between the domain types and the rows of V1__teams_and_keys.sql.
-
-internal fun DatabaseClient.GenericExecuteSpec.bindPage(page: PageRequest): DatabaseClient.GenericExecuteSpec =
-    bind("after", (page.after ?: Uuid.NIL).toJavaUuid()).bind("limit", page.limit + 1)
-
-// The extra row sets hasMore.
-internal fun <T> List<T>.toPage(page: PageRequest): Page<T> = Page(take(page.limit), size > page.limit)
+// Between the domain types and the rows of V1__teams_and_keys.sql and V4__team_rate_limits.sql.
 
 internal fun KeyDigest.bytes(): ByteArray = HexFormat.of().parseHex(hex)
 
 internal fun Readable.digest(): KeyDigest =
     KeyDigest(HexFormat.of().formatHex(required("digest", ByteArray::class.java)))
 
-internal fun Readable.team(): Team = Team(TeamId(uuid("id")), name(), required("created_at", Instant::class.java))
+internal fun Readable.team(): Team =
+    Team(TeamId(uuid("id")), name(), required("created_at", Instant::class.java), limits())
+
+internal fun Readable.limits(): TeamLimits =
+    TeamLimits(
+        get("requests_per_minute", Int::class.javaObjectType)?.let { RequestsPerMinute(it) },
+        get("tokens_per_minute", Long::class.javaObjectType)?.let { TokensPerMinute(it) },
+    )
 
 internal fun Readable.teamKey(): TeamKey =
     TeamKey(

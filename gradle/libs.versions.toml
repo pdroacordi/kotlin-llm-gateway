@@ -39,6 +39,8 @@ slf4j-api = { module = "org.slf4j:slf4j-api" }
 spring-r2dbc = { module = "org.springframework:spring-r2dbc" }
 r2dbc-postgresql = { module = "org.postgresql:r2dbc-postgresql" }
 r2dbc-pool = { module = "io.r2dbc:r2dbc-pool" }
+# The Redis client (ADR-RL-01-007), for gateway-infra's `.redis` only.
+lettuce-core = { module = "io.lettuce:lettuce-core" }
 caffeine = { module = "com.github.ben-manes.caffeine:caffeine" }
 spring-boot-starter-r2dbc = { module = "org.springframework.boot:spring-boot-starter-r2dbc" }
 spring-boot-starter-flyway = { module = "org.springframework.boot:spring-boot-starter-flyway" }

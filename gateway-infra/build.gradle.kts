@@ -9,6 +9,7 @@ dependencies {
     implementation(libs.spring.r2dbc)
     implementation(libs.r2dbc.postgresql)
     implementation(libs.caffeine)
+    implementation(libs.lettuce.core)
     implementation(libs.kotlinx.coroutines.reactor)
     implementation(libs.slf4j.api)
     // `implementation`, so no other module can compile against the SDK (ADR-OBS-01-001).

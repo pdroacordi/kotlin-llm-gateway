@@ -14,6 +14,10 @@ import java.time.format.DateTimeParseException
 // ISO_OFFSET_DATE_TIME alone also takes a time with no seconds, which RFC 3339 does not.
 private val RFC_3339 = Regex("""\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})""")
 
+// Of a team's `rate_limits` and of the body that sets them.
+internal const val REQUESTS_PER_MINUTE = "requests_per_minute"
+internal const val TOKENS_PER_MINUTE = "tokens_per_minute"
+
 // A typo of an optional member would otherwise take its default in silence (ADR-GW-04-007).
 internal fun ObjectNode.refuseOtherMembers(allowed: Set<String>) {
     if (!allowed.containsAll(propertyNames())) {

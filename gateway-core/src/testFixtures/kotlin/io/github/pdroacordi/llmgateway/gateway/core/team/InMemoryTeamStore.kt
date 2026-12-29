@@ -1,6 +1,7 @@
 package io.github.pdroacordi.llmgateway.gateway.core.team
 
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
@@ -70,6 +71,27 @@ class InMemoryTeamStore : TeamStorePort {
 
     override suspend fun listTeams(page: PageRequest): StoreResult<Page<Team>> =
         whenAvailable { StoreResult.Ok(page(teams.values, page) { it.id.value }) }
+
+    override suspend fun setLimits(
+        team: TeamId,
+        limits: TeamLimits,
+    ): StoreResult<Team> =
+        whenAvailable {
+            synchronized(this) {
+                val changed = teams[team]?.copy(limits = limits)
+                if (changed == null) {
+                    StoreResult.Failed(TeamStoreFailure.TeamNotFound)
+                } else {
+                    teams[team] = changed
+                    StoreResult.Ok(changed)
+                }
+            }
+        }
+
+    override suspend fun loadSettings(): StoreResult<List<TeamSettings>> =
+        whenAvailable {
+            StoreResult.Ok(teams.values.filter { it.limits != TeamLimits.NONE }.map { TeamSettings(it.id, it.limits) })
+        }
 
     override suspend fun createKey(key: NewTeamKey): StoreResult<TeamKey> =
         whenAvailable {

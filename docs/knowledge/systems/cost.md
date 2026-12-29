@@ -4,7 +4,7 @@ type: system
 title: Cost: an append-only price catalog, a pure calculation that gives an exact cost or the reason there is none, and an append-only usage ledger with one row per billed call
 status: active
 tags: [cost, prices, money, postgres, admin, usage, ledger, cache-write, service-tier]
-related: [patterns/catalog-snapshot-for-a-non-suspending-read, patterns/bounded-queue-then-idempotent-batch, patterns/port-fake-proved-by-a-shared-contract-test, patterns/one-error-funnel, systems/provider-adapters, systems/auth-and-teams, systems/request-context-and-errors, systems/local-stack, bugs/price-add-gives-500-after-storing-the-row, bugs/price-tier-accepted-that-no-call-or-any-unreadable-call-matches, bugs/team-store-timeout-resumes-on-default-executor, bugs/usage-events-lost-after-close-are-not-all-logged, bugs/stream-usage-event-lost-when-the-span-end-throws, bugs/postgres-deadlock-drops-a-lone-usage-event, gotchas/r2dbc-postgresql-deadlock-is-uncategorized-and-unknown-sqlstates-look-like-an-outage, gotchas/blockhound-does-not-watch-dispatchers-default, gotchas/jackson-big-decimal-float-overflow-raises-bare-number-format-exception]
+related: [patterns/catalog-snapshot-for-a-non-suspending-read, patterns/bounded-queue-then-idempotent-batch, patterns/port-fake-proved-by-a-shared-contract-test, patterns/one-error-funnel, systems/provider-adapters, systems/auth-and-teams, systems/rate-limiting, systems/request-context-and-errors, systems/local-stack, bugs/price-add-gives-500-after-storing-the-row, bugs/price-tier-accepted-that-no-call-or-any-unreadable-call-matches, bugs/team-store-timeout-resumes-on-default-executor, bugs/usage-events-lost-after-close-are-not-all-logged, bugs/stream-usage-event-lost-when-the-span-end-throws, bugs/postgres-deadlock-drops-a-lone-usage-event, gotchas/r2dbc-postgresql-deadlock-is-uncategorized-and-unknown-sqlstates-look-like-an-outage, gotchas/blockhound-does-not-watch-dispatchers-default, gotchas/jackson-big-decimal-float-overflow-raises-bare-number-format-exception]
 created: 2026-12-28
 updated: 2026-12-28
 source_files:
@@ -47,6 +47,7 @@ source_files:
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/admin/PriceRoutes.kt
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/chat/GatewayMember.kt
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/config/PriceCatalogRefresher.kt
+  - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/config/SnapshotRefresher.kt
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/config/PriceConfiguration.kt
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/config/PriceProperties.kt
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/config/ProviderNames.kt
@@ -97,7 +98,7 @@ The ledger ([ADR-025](../../DECISIONS.md#adr-025)):
 - **Request time** is `RequestId.receivedAt` (`RequestId.kt:12`), the millisecond in the UUIDv7. The caller passes it as `at`.
 - **Usage detail.** `Usage.billing` (`BillingDetail`): cache writes, their long part, audio tokens and the served tier. Embeddings and estimates have the defaults, so an estimate is priced at `standard`. How each adapter fills it in is in [provider-adapters](provider-adapters.md).
 - **Snapshot** (`PriceBook.kt:20`, [pattern](../patterns/catalog-snapshot-for-a-non-suspending-read.md)). The whole table in one immutable `PriceCatalog` behind a `@Volatile` reference. A `Mutex` covers load and publish. A scheduled price starts on time with no refresh, because lookup compares instants.
-- **Refresh** (`PriceCatalogRefresher.kt:39`). The first load runs in `afterSingletonsInstantiated`, with 100 ms between attempts, until `startup-timeout`. Then one coroutine on `Dispatchers.Default` reloads every `refresh-interval`. `PriceAdminService.add` also reloads, so a new price holds at once on its own replica. Spring destroys the refresher before the connection pool.
+- **Refresh** (`PriceCatalogRefresher`, a `SnapshotRefresher`, `SnapshotRefresher.kt:34`, which also keeps the teams' settings fresh). The first load runs in `afterSingletonsInstantiated`, with 100 ms between attempts, until `startup-timeout`. Then one coroutine on `Dispatchers.Default` reloads every `refresh-interval`. `PriceAdminService.add` also reloads, so a new price holds at once on its own replica. Spring destroys the refresher before the connection pool.
 - **Store** (`PostgresPriceStore.kt:19`, [er-prices](../../diagrams/er-prices.md)). Table `model_prices` from `V2__model_prices.sql`. Every operation is one statement: `INSERT ... RETURNING`, a keyset page, a full `SELECT`. IDs and times come from core; instants keep microseconds. It uses the pool of the team store.
 - **Deadline** (`StoreGuard.kt:25`), shared with the team store and the ledger: `Mono.timeout` over acquire and query. Connection, pool and timeout failures, and a rollback Postgres asks to retry (a deadlock, a serialization failure), become `PriceStoreUnavailable` or `UsageLedgerUnavailable`; a schema or mapping error stays an exception. The driver gives most SQLSTATEs it does not know the type of an outage ([gotcha](../gotchas/r2dbc-postgresql-deadlock-is-uncategorized-and-unknown-sqlstates-look-like-an-outage.md)).
 - **Admin API** (`PriceRoutes`, `PriceHandler`, `PriceRequestReader`, `PriceResponseWriter`): `POST` and `GET /admin/v1/prices`, [COST-01](../../specs/COST-01-price-catalog.md) section 4. Auth, `no-store` and paging are those of [auth-and-teams](auth-and-teams.md).
@@ -116,6 +117,7 @@ The ledger ([ADR-025](../../DECISIONS.md#adr-025)):
 | Any other `ProviderFailure` with nothing received, `EmbeddingResult.Busy`, refused before the service (401, bad body, budget) | no row | | |
 
 - **Meter** (`CallMeter.kt:17`). `ChatCompletionService` and `EmbeddingService` call it once per provider call, `CallIndex.FIRST` until RTE-02. Its inline `metering` records a cancellation or a bug in a `finally` and catches neither. It runs inside the traced stage, so a span that fails to end cannot record a call twice. A stream is recorded first in the flow's `finally`, before the span's end and `onEnd`. A non-stream call is recorded before its reply is written.
+- **Two sinks.** The meter's sink is `UsageSinks`: the ledger first, then `BufferedTokenCharges`, which charges the same tokens to the team's rate limit ([rate-limiting](rate-limiting.md)). A row with `usage_unknown` charges nothing there.
 - **Event** (`UsageEvent.kt`). `requested_at` is `RequestId.receivedAt`, the instant that chose the price; `ended_at` is the clock when the call ended. `Usage.extras` is dropped. A model name that is not 1 to 256 visible ASCII characters is stored as `unrecognised`; no price can have such a name.
 - **Queue and writer** (`BufferedUsageSink.kt:32`, `LedgerWriter.kt:19`, [pattern](../patterns/bounded-queue-then-idempotent-batch.md)). `record` is a `trySend` to a bounded `Channel`. One coroutine on `Dispatchers.Default` takes what is queued, at most 500 events, and appends it, so a lone event is written at once and batches form only while an append is in flight. It uses one connection of the shared pool of 10 at a time.
 - **Append** (`PostgresUsageLedger.kt:15`, `UsageRows.kt`, [er-usage-ledger](../../diagrams/er-usage-ledger.md)). `INSERT ... SELECT FROM unnest(...) ON CONFLICT DO NOTHING`: one array per column and one SQL text for every batch size, all rows or none. Enum values are written out in `UsageRows`, so renaming a constant changes no stored data.
@@ -272,7 +274,7 @@ Pricing fails open on the last snapshot, with no age limit. The admin routes fai
 - **The memory of a full queue is an estimate:** 0.6 KB an event, about 6 MB at the default. Not measured.
 - **OpenAI's billing members are not checked live** (COST-05), nor Anthropic's `inference_geo` on older models (GW-11).
 - **The table has no size limit**, and every replica holds all of it. The full load shares the 1 s `store-timeout`: it worked at 50 104 rows and failed at 200 130, where a new price is stored and never comes into use ([smoke](../runs/2026-12-28-smoke-prices.md), COST-06).
-- **A start with R2DBC down and Flyway up is slow:** the price load and the team warm-up each retry for 10 s in turn, so the port opened after 24 s instead of 4 s (COST-06).
+- **A start with R2DBC down and Flyway up is slow:** the price load and the team warm-up each retry for 10 s in turn, so the port opened after 24 s instead of 4 s. RL-01 added a third such load, the team settings; not measured since (COST-06).
 
 ## Configuration
 
@@ -305,7 +307,7 @@ A value out of bounds stops the start and names the property (`StartupFailureTes
 
 ## Gotchas
 
-- `V3MigrationIntegrationTest` "the applied versions are 1, 2 and 3" fails on the next migration: move the test there and extend its set.
+- `V4MigrationIntegrationTest` "the applied versions are 1 to 4" fails on the next migration: move the test there and extend its set.
 - A block passed to `CallMeter.metering` reports its own ending as its last act. An exception after that records the call twice under one key, and the second event is dropped as a duplicate.
 - A success must not reset the limit on loss lines ([bug](../bugs/reporting-span-exporter-logs-every-flap-of-the-collector.md)).
 - BlockHound does not watch `Dispatchers.Default`, where the refresher and the ledger writer run, so a blocking call there fails no test ([gotcha](../gotchas/blockhound-does-not-watch-dispatchers-default.md)). `PricesEndToEndTest` and `UsageLedgerBlockHoundIntegrationTest` use `Schedulers.parallel()` for that reason.

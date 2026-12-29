@@ -3,7 +3,6 @@ package io.github.pdroacordi.llmgateway.gateway.infra.otel
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Deployment
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Usage
 import io.github.pdroacordi.llmgateway.gateway.core.error.ErrorCodes
-import io.github.pdroacordi.llmgateway.gateway.core.trace.AuthScope
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Ending
 import io.github.pdroacordi.llmgateway.gateway.core.trace.Generation
 import io.github.pdroacordi.llmgateway.gateway.core.trace.ServerResult
@@ -21,14 +20,16 @@ internal data class SpanFacts(
     val failed: Boolean,
 )
 
-/** The only place that turns core's facts into names, attributes and a status (OBS-01 section 5, Spans). */
+/**
+ * With [OwnStageMapping], the only place that turns core's facts into names, attributes and a status (OBS-01 section 5,
+ * Spans).
+ */
 internal object SpanMapping {
     private const val SERVER_ERROR = 500
     private const val CLIENT_ERROR = 400
     private const val OTHER_METHOD = "_OTHER"
     private const val UNKNOWN_METHOD_NAME = "HTTP"
     private const val NO_FINISH_REASON = "error"
-    private const val AUTH = "auth"
     private const val CHAT = "chat"
     private const val EMBEDDINGS = "embeddings"
     private val METHODS =
@@ -63,14 +64,15 @@ internal object SpanMapping {
 
     fun kind(stage: Stage): SpanKind =
         when (stage) {
-            is Stage.Authentication -> SpanKind.INTERNAL
+            is Stage.Authentication, Stage.RateLimit -> SpanKind.INTERNAL
             is Stage.Chat, is Stage.Embeddings -> SpanKind.CLIENT
         }
 
     /** The name until the end, when it is known whether the model may be named. */
     fun stageName(stage: Stage): String =
         when (stage) {
-            is Stage.Authentication -> AUTH
+            is Stage.Authentication -> OwnStageMapping.AUTH
+            Stage.RateLimit -> OwnStageMapping.RATE_LIMIT
             is Stage.Chat -> CHAT
             is Stage.Embeddings -> EMBEDDINGS
         }
@@ -80,30 +82,11 @@ internal object SpanMapping {
         result: StageResult,
     ): SpanFacts =
         when (stage) {
-            is Stage.Authentication -> authentication(stage, result.ending)
+            is Stage.Authentication -> OwnStageMapping.authentication(stage, result.ending)
+            Stage.RateLimit -> OwnStageMapping.rateLimit(result)
             is Stage.Chat -> chat(stage, result)
             is Stage.Embeddings -> modelCall(EMBEDDINGS, stage.deployment, result) { }
         }
-
-    private fun authentication(
-        stage: Stage.Authentication,
-        ending: Ending,
-    ): SpanFacts {
-        val attributes = Attributes.builder()
-        val scope =
-            when (stage.scope) {
-                AuthScope.TEAM -> "team"
-                AuthScope.ADMIN -> "admin"
-            }
-        attributes.put(LLMGW_AUTH_SCOPE, scope)
-        val code = ending.code()
-        code?.let { attributes.put(LLMGW_ERROR_CODE, it) }
-        // A refused key is the stage working.
-        val failed = ending is Ending.Crashed || (ending is Ending.Failed && ending.status >= SERVER_ERROR)
-        if (failed) attributes.put(ERROR_TYPE, code)
-        if (ending is Ending.Cancelled) attributes.put(LLMGW_CANCELLED, true)
-        return SpanFacts(AUTH, attributes.build(), failed)
-    }
 
     private fun chat(
         stage: Stage.Chat,
@@ -162,11 +145,4 @@ internal object SpanMapping {
         usage.cachedInputTokens?.takeIf { it.value > 0 }?.let { put(GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS, it.value) }
         if (usage.estimated) put(LLMGW_USAGE_ESTIMATED, true)
     }
-
-    private fun Ending.code(): String? =
-        when (this) {
-            is Ending.Failed -> SafeLabel.of(code)
-            Ending.Crashed -> ErrorCodes.INTERNAL_ERROR
-            Ending.Passed, Ending.Cancelled -> null
-        }
 }

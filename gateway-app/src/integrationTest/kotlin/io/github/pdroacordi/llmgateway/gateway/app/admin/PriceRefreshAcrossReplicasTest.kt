@@ -51,8 +51,11 @@ class PriceRefreshAcrossReplicasTest {
 
     @Test
     fun `a price added on one gateway reaches the other within the interval`(output: CapturedOutput) {
+        var started = 0
         replica().use { here ->
             replica().use { there ->
+                // A cold first connection can pass the store's deadline; the start tries again.
+                started = output.all.length
                 assertFalse(there.isPriced())
 
                 here.add()
@@ -64,7 +67,7 @@ class PriceRefreshAcrossReplicasTest {
                     .until { there.isPriced() }
             }
         }
-        assertFalse("Price store unavailable" in output.all) { "a shutdown must fail no refresh" }
+        assertFalse("Price store unavailable" in output.all.substring(started)) { "a shutdown must fail no refresh" }
         assertFalse("Price catalog" in output.all) { output.all }
     }
 

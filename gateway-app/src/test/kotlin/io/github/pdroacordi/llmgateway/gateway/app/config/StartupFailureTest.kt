@@ -9,6 +9,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
@@ -221,6 +222,64 @@ class StartupFailureTest {
         val failure = start("--llmgw.usage-ledger.$name=$value")
 
         assertTrue("llmgw.usage-ledger.$name" in failure.chain()) { failure.chain() }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "refresh-interval, 0s",
+        "refresh-interval, 301s",
+        "startup-timeout, 0s",
+        "startup-timeout, 121s",
+    )
+    fun `a team settings duration out of bounds stops the app, naming the property`(
+        name: String,
+        value: String,
+    ) {
+        val failure = start("--llmgw.team-settings.$name=$value")
+
+        assertTrue("llmgw.team-settings.$name" in failure.chain()) { failure.chain() }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "redis.connect-timeout, 0s",
+        "redis.connect-timeout, 11s",
+        "rate-limit.timeout, 0ms",
+        "rate-limit.timeout, 1001ms",
+        "rate-limit.default-requests-per-minute, 0",
+        "rate-limit.default-requests-per-minute, 1000001",
+        "rate-limit.default-tokens-per-minute, 0",
+        "rate-limit.default-tokens-per-minute, 1000000001",
+    )
+    fun `a rate limit property out of bounds stops the app, naming the property`(
+        name: String,
+        value: String,
+    ) {
+        val failure = start("--llmgw.$name=$value")
+
+        assertTrue("llmgw.$name" in failure.chain()) { failure.chain() }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "redis://user:$CANARY@127.0.0.1:6390",
+            "redis://$CANARY@127.0.0.1:6390",
+            "redis://127.0.0.1:6390?password=$CANARY",
+            "http://$CANARY:6390",
+            "$CANARY not a uri",
+            "",
+        ],
+    )
+    fun `a Redis URI with a password, or that is none, stops the app and is not printed`(
+        uri: String,
+        output: CapturedOutput,
+    ) {
+        val failure = start("--llmgw.redis.uri=$uri")
+
+        assertTrue("llmgw.redis.uri" in failure.chain()) { failure.chain() }
+        assertFalse(CANARY in failure.chain()) { failure.chain() }
+        assertFalse(CANARY in output.all) { output.all }
     }
 
     @Test

@@ -9,7 +9,12 @@ internal class SinkCounts(
     time: TimeSource,
     log: Logger,
 ) {
-    private val losses = LossReason.entries.associateWith { LossCounter(it, time, log) }
+    private val losses =
+        LossReason.entries.associateWith { reason ->
+            LossCounter(time) { lost, sinceStart ->
+                log.error("Usage events lost: reason={} lost={} sinceStart={}", reason.label, lost, sinceStart)
+            }
+        }
 
     val recorded = AtomicLong()
     val written = AtomicLong()

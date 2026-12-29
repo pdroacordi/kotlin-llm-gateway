@@ -12,7 +12,7 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 
-/** The shapes of GW-04 section 4. No digest ever; the plain key only through [createdKey]. */
+/** The shapes of GW-04 and RL-01 section 4. No digest ever; the plain key only through [createdKey]. */
 internal class AdminResponseWriter(
     private val mapper: JsonMapper,
 ) {
@@ -39,6 +39,13 @@ internal class AdminResponseWriter(
             .put("id", team.id.toString())
             .put("name", team.name.value)
             .put("created_at", team.createdAt.toString())
+            .also {
+                // What is stored: null is the gateway's default, whatever that is.
+                it
+                    .putObject("rate_limits")
+                    .put(REQUESTS_PER_MINUTE, team.limits.requests?.value)
+                    .put(TOKENS_PER_MINUTE, team.limits.tokens?.value)
+            }
 
     fun key(key: TeamKey): ObjectNode = keyHead(key).also { keyTail(it, key) }
 

@@ -1,6 +1,5 @@
 package io.github.pdroacordi.llmgateway.gateway.infra.ledger
 
-import org.slf4j.Logger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.minutes
@@ -8,13 +7,13 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * The events lost for one reason. Any thread counts and reports; neither takes a lock. A success never resets the limit
- * on lines (docs/knowledge/bugs/reporting-span-exporter-logs-every-flap-of-the-collector.md).
+ * What was lost for one reason; [line] logs it. Any thread counts and reports; neither takes a lock. A success never
+ * resets the limit on lines
+ * (docs/knowledge/bugs/reporting-span-exporter-logs-every-flap-of-the-collector.md).
  */
 internal class LossCounter(
-    private val reason: LossReason,
     private val time: TimeSource,
-    private val log: Logger,
+    private val line: (lost: Long, sinceStart: Long) -> Unit,
 ) {
     private val total = AtomicLong()
     private val reported = AtomicLong()
@@ -22,8 +21,8 @@ internal class LossCounter(
 
     val count: Long get() = total.get()
 
-    fun add(events: Long) {
-        total.addAndGet(events)
+    fun add(lost: Long) {
+        total.addAndGet(lost)
     }
 
     /**
@@ -45,7 +44,7 @@ internal class LossCounter(
         val sinceStart = total.get()
         // Whoever wins the exchange has written these losses; the caller looks again.
         if (sinceStart == said || !reported.compareAndSet(said, sinceStart)) return
-        log.error("Usage events lost: reason={} lost={} sinceStart={}", reason.label, sinceStart - said, sinceStart)
+        line(sinceStart - said, sinceStart)
     }
 
     private companion object {

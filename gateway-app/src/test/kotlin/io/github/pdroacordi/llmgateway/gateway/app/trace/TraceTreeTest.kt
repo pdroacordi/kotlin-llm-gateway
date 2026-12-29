@@ -2,9 +2,11 @@ package io.github.pdroacordi.llmgateway.gateway.app.trace
 
 import io.github.pdroacordi.llmgateway.gateway.app.chat.FakeChatModelPort
 import io.github.pdroacordi.llmgateway.gateway.app.embedding.FakeEmbeddingModelPort
+import io.github.pdroacordi.llmgateway.gateway.app.ratelimit.LimitedTeams
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderResult
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderStreamEvent
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.InMemoryRateLimiter
 import io.github.pdroacordi.llmgateway.gateway.core.team.InMemoryTeamStore
 import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys
 import io.github.pdroacordi.llmgateway.gateway.infra.otel.RecordingTracing
@@ -38,6 +40,7 @@ class TraceTreeTest(
     @Autowired private val chat: FakeChatModelPort,
     @Autowired private val embeddings: FakeEmbeddingModelPort,
     @Autowired private val store: InMemoryTeamStore,
+    @Autowired private val limiter: InMemoryRateLimiter,
 ) {
     private val http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
 
@@ -46,6 +49,7 @@ class TraceTreeTest(
         chat.reset()
         embeddings.reset()
         store.available = true
+        limiter.available = true
         tracing.reset()
     }
 
@@ -228,6 +232,33 @@ class TraceTreeTest(
             tracing.reset()
             assertEquals(listOf(name, "auth"), spansOf(method, path, "not json").names())
         }
+    }
+
+    @Test
+    fun `a limited team has a rate_limit span, before the model's or alone when refused, none of them an error`() {
+        val key = "Bearer ${LimitedTeams(port).team(requests = 1).key}"
+        tracing.reset()
+        val allowed = spansOf("POST", CHAT, STREAM, key)
+        tracing.reset()
+        val refused = spansOf("POST", CHAT, STREAM, key)
+        tracing.reset()
+        limiter.available = false
+        val unchecked = spansOf("POST", CHAT, STREAM, key)
+
+        assertEquals(listOf("POST $CHAT", "auth", "rate_limit", "chat mock-chat"), allowed.names())
+        assertEquals(mapOf("llmgw.rate_limit.outcome" to "allowed"), allowed[2].facts())
+        assertEquals(listOf("POST", "auth", "rate_limit"), refused.names())
+        assertEquals(
+            mapOf(
+                "llmgw.rate_limit.outcome" to "refused",
+                "llmgw.rate_limit.kind" to "requests",
+                "llmgw.error.code" to "rate_limit_exceeded",
+            ),
+            refused[2].facts(),
+        )
+        assertEquals("rate_limit_exceeded", refused[0].facts()["llmgw.error.code"])
+        assertEquals(mapOf("llmgw.rate_limit.outcome" to "unchecked"), unchecked[2].facts())
+        (allowed + refused + unchecked).forEach { assertEquals(StatusData.unset(), it.status) }
     }
 
     @Test

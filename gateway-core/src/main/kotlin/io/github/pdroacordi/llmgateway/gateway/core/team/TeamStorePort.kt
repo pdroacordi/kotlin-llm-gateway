@@ -2,6 +2,7 @@ package io.github.pdroacordi.llmgateway.gateway.core.team
 
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
+import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import java.time.Instant
 import kotlin.uuid.Uuid
 
@@ -23,6 +24,13 @@ data class Team(
     val id: TeamId,
     val name: ResourceName,
     val createdAt: Instant,
+    val limits: TeamLimits = TeamLimits.NONE,
+)
+
+/** What a request needs of a team that has a setting. */
+data class TeamSettings(
+    val team: TeamId,
+    val limits: TeamLimits,
 )
 
 /** What the admin API shows of a key. No digest and no plain value. */
@@ -94,6 +102,15 @@ interface TeamStorePort {
     suspend fun createTeam(team: Team): StoreResult<Team>
 
     suspend fun listTeams(page: PageRequest): StoreResult<Page<Team>>
+
+    /** Replaces both limits; null takes one away. */
+    suspend fun setLimits(
+        team: TeamId,
+        limits: TeamLimits,
+    ): StoreResult<Team>
+
+    /** Every team that has a setting, for the snapshot. */
+    suspend fun loadSettings(): StoreResult<List<TeamSettings>>
 
     suspend fun createKey(key: NewTeamKey): StoreResult<TeamKey>
 

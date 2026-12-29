@@ -413,12 +413,15 @@ class RawProviderStreamIntegrationTest {
         val provider = provider(::wholeStream)
         val adapter = adapter(provider)
 
-        val first = stream(adapter)
-        val second = stream(adapter)
+        // The connection goes back to the pool just after the stream ends, so the very next one can come too early.
+        val reused =
+            (1..10).any {
+                val before = provider.connections.get()
+                assertEquals(ProviderStreamEvent.Completed, stream(adapter).last())
+                provider.connections.get() == before
+            }
 
-        assertEquals(ProviderStreamEvent.Completed, first.last())
-        assertEquals(ProviderStreamEvent.Completed, second.last())
-        assertEquals(1, provider.connections.get())
+        assertTrue(reused) { "${provider.connections.get()} connections" }
     }
 
     @Test

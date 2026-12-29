@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.TestResponseCache
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CallIndex
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CallOperation
@@ -60,6 +61,7 @@ class ChatCompletionServiceStreamTest {
 
     private val trace = RecordingTrace()
     private val time = TestTimeSource()
+    private val cached = TestResponseCache()
     private val metered = TestMeter(DEPLOYMENT)
 
     private fun event(
@@ -77,7 +79,14 @@ class ChatCompletionServiceStreamTest {
         )
 
     private fun service(port: ChatModelPort): ChatCompletionService =
-        ChatCompletionService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator(), time, metered.meter)
+        ChatCompletionService(
+            { DEPLOYMENT.copy(model = it) },
+            port,
+            UsageEstimator(),
+            time,
+            metered.meter,
+            cached.cache,
+        )
 
     private fun stream(port: ChatModelPort): Flow<ChatStreamEvent> =
         service(port).stream(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) { summaries += it }

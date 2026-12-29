@@ -89,7 +89,7 @@ class AdminLimitsRouteTest(
     fun `both limits are stored, shown, logged and in use at once`(output: CapturedOutput) {
         val team = put(limits("600", "1000000000")).json(200)
 
-        assertEquals(setOf("id", "name", "created_at", "rate_limits"), team.propertyNames().toSet())
+        assertEquals(setOf("id", "name", "created_at", "rate_limits", "response_cache"), team.propertyNames().toSet())
         assertEquals(limits("600", "1000000000"), team.get("rate_limits").toString())
         assertEquals(TeamLimits(RequestsPerMinute(600), TokensPerMinute(1_000_000_000)), inUse())
         val listed =

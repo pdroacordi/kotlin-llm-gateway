@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.team
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import io.github.pdroacordi.llmgateway.gateway.core.request.UuidV7Generator
@@ -32,6 +33,12 @@ class TeamAdminService(
         team: TeamId,
         limits: TeamLimits,
     ): StoreResult<Team> = store.setLimits(team, limits).also { if (it is StoreResult.Ok) refreshSettings() }
+
+    /** As [setLimits]; null turns the response cache off. */
+    suspend fun setCacheTtl(
+        team: TeamId,
+        ttl: CacheTtl?,
+    ): StoreResult<Team> = store.setCacheTtl(team, ttl).also { if (it is StoreResult.Ok) refreshSettings() }
 
     // Its failure is not this call's: the row is stored, and the periodic refresh reads it or logs what still fails.
     @Suppress("TooGenericExceptionCaught")

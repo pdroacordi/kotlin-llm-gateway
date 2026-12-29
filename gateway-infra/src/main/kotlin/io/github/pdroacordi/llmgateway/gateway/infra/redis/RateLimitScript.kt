@@ -4,19 +4,13 @@ import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.Admission
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.LimitKind
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.LimitState
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
-import io.lettuce.core.RedisFuture
 import io.lettuce.core.RedisNoScriptException
 import io.lettuce.core.ScriptOutputType
-import kotlinx.coroutines.reactor.awaitSingle
 import reactor.core.publisher.Mono
-import reactor.core.scheduler.Schedulers
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeoutException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.toJavaDuration
 
 /** What must fit, and what is then added; a negative number gives back. */
 data class BucketStep(
@@ -28,14 +22,10 @@ data class BucketStep(
 
 /** `redis/rate_limit.lua`: reads, decides and writes in one step on Redis. */
 class RateLimitScript(
-    private val connection: RedisConnection,
+    private val connection: RedisConnection<String>,
     private val timeout: Duration,
 ) {
-    /**
-     * Throws when Redis does not answer within the timeout; the step may then have been applied. The deadline is
-     * Reactor's, because `withTimeout` resumes where BlockHound does not look
-     * (docs/knowledge/bugs/team-store-timeout-resumes-on-default-executor.md).
-     */
+    /** Throws when Redis does not answer within the timeout; the step may then have been applied. */
     @Suppress("SpreadOperator") // The driver takes varargs; six short strings are copied.
     suspend fun run(
         key: String,
@@ -44,27 +34,19 @@ class RateLimitScript(
     ): Admission {
         val keys = arrayOf(key)
         val arguments = arguments(limits, step)
-        val reply =
-            Mono
-                .fromFuture({ outcome(connection.commands().evalsha(SHA, OUTPUT, keys, *arguments)) }, true)
+        val sent =
+            connection
+                .send { it.evalsha<List<Any?>>(SHA, OUTPUT, keys, *arguments) }
                 // Safe to repeat: the script did not run.
                 .flatMap { first ->
                     if (first.failure is RedisNoScriptException) {
-                        Mono.fromFuture({ outcome(connection.commands().eval(TEXT, OUTPUT, keys, *arguments)) }, true)
+                        connection.send { it.eval<List<Any?>>(TEXT, OUTPUT, keys, *arguments) }
                     } else {
                         Mono.just(first)
                     }
-                }.timeout(timeout.toJavaDuration())
-                .doOnError(TimeoutException::class.java) { connection.timedOut() }
-                // Off the one thread that reads Redis, which would otherwise write every refusal of the process.
-                .publishOn(Schedulers.parallel())
-                .awaitSingle()
-        return admission(limits, reply.getOrThrow())
+                }
+        return admission(limits, connection.answer(sent, timeout).getOrThrow())
     }
-
-    // The deadline does not cancel the command: its late answer tells a slow Redis from one that vanished.
-    private fun outcome(command: RedisFuture<List<Any?>>): CompletableFuture<Outcome<List<Any?>>> =
-        Outcome.of(command).whenComplete { outcome, _ -> if (outcome.isAnswer) connection.heard() }
 
     private fun arguments(
         limits: TeamLimits,

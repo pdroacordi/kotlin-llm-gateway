@@ -4,9 +4,9 @@ type: system
 title: Auth and teams: team keys, the admin key, one auth filter, an HMAC-hashed key store with a Caffeine cache
 status: active
 tags: [auth, teams, keys, admin, postgres, r2dbc, flyway, caffeine, security]
-related: [systems/request-context-and-errors, systems/observability, systems/provider-adapters, systems/cost, systems/rate-limiting, systems/local-stack, patterns/port-fake-proved-by-a-shared-contract-test, patterns/request-context-coroutine-element, patterns/one-error-funnel, bugs/team-store-timeout-resumes-on-default-executor, bugs/started-test-contexts-dispose-global-reactor-resources, bugs/gw-04-tests-pass-without-the-behaviour-they-name, bugs/unknown-route-message-echoes-the-path-into-the-debug-log, gotchas/spring-jackson-encoder-logs-the-value-at-debug, gotchas/reactor-netty-rejects-control-chars-in-header-values-before-webflux, gotchas/reactor-netty-answers-an-oversized-header-with-an-empty-431, runs/2026-11-04-smoke-teams-and-keys]
+related: [systems/request-context-and-errors, systems/observability, systems/provider-adapters, systems/cost, systems/rate-limiting, systems/caching, systems/local-stack, patterns/port-fake-proved-by-a-shared-contract-test, patterns/request-context-coroutine-element, patterns/one-error-funnel, bugs/team-store-timeout-resumes-on-default-executor, bugs/started-test-contexts-dispose-global-reactor-resources, bugs/gw-04-tests-pass-without-the-behaviour-they-name, bugs/unknown-route-message-echoes-the-path-into-the-debug-log, gotchas/spring-jackson-encoder-logs-the-value-at-debug, gotchas/reactor-netty-rejects-control-chars-in-header-values-before-webflux, gotchas/reactor-netty-answers-an-oversized-header-with-an-empty-431, runs/2026-11-04-smoke-teams-and-keys]
 created: 2026-11-04
-updated: 2026-12-28
+updated: 2026-12-29
 source_files:
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/team/TeamStorePort.kt
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/team/TeamAuthenticator.kt
@@ -20,6 +20,7 @@ source_files:
   - gateway-infra/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/infra/cache/CachingTeamStore.kt
   - gateway-infra/src/main/resources/db/migration/gateway/V1__teams_and_keys.sql
   - gateway-infra/src/main/resources/db/migration/gateway/V4__team_rate_limits.sql
+  - gateway-infra/src/main/resources/db/migration/gateway/V5__team_response_cache.sql
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/auth/AuthWebFilter.kt
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/auth/AuthConfiguration.kt
   - gateway-app/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/app/auth/AuthProperties.kt
@@ -33,7 +34,7 @@ source_files:
 
 ## Summary
 
-A product team calls `/v1/**` with `Authorization: Bearer llmgw_...`, the header every OpenAI SDK sends, and each such request resolves to exactly one team before any other stage. A platform operator manages teams, their limits ([rate-limiting](rate-limiting.md)), keys and prices ([cost](cost.md)) under `/admin/v1` with one admin key from the environment. A key is shown once and stored only as an HMAC digest in Postgres; a Caffeine cache keeps the hot path off the network, and an outage fails closed.
+A product team calls `/v1/**` with `Authorization: Bearer llmgw_...`, the header every OpenAI SDK sends, and each such request resolves to exactly one team before any other stage. A platform operator manages teams, their limits ([rate-limiting](rate-limiting.md)), their response cache ([caching](caching.md)), keys and prices ([cost](cost.md)) under `/admin/v1` with one admin key from the environment. A key is shown once and stored only as an HMAC digest in Postgres; a Caffeine cache keeps the hot path off the network, and an outage fails closed.
 
 ## Contract (never break)
 
@@ -56,12 +57,12 @@ A product team calls `/v1/**` with `Authorization: Bearer llmgw_...`, the header
 - **Parsing** (`BearerCredential.kt:21`): one `Authorization` line, scheme `Bearer` ignoring case. Absent, another scheme or an empty token is `missing_api_key`; more than one line, or a token not matching `TeamKeyFormat`, is `invalid_api_key` with no digest and no store call.
 - **Key format:** `llmgw_` plus 43 characters of unpadded base64url, 256 bits from a dedicated strength-256 DRBG (`AuthConfiguration.kt:23`). No checksum (ADR-GW-04-002). `key_hint` is the first 10 characters, 24 of the 256 bits.
 - **Hash** (`KeyHasher.kt:28`): HMAC-SHA-256 with the environment secret. One initialised `Mac` prototype, `clone()` per digest: `Mac` is not thread-safe, and `getInstance` per call would run a provider lookup on an event loop. `OperatorAuthenticator` compares digests, so the admin key's length leaks nothing.
-- **Store:** `TeamStorePort` is the one port. `PostgresTeamStore` (`PostgresTeamStore.kt:36`) uses `DatabaseClient`; every write is one statement (`ON CONFLICT ... DO NOTHING RETURNING`, `COALESCE(revoked_at, $1)`), so there is no transaction and no read-then-write race. `findKey` returns revoked and expired rows, and core judges them. `StoreGuard` (`StoreGuard.kt:25`), shared with the price store and the usage ledger, holds the deadline and says which failures are an outage. The three share one connection pool; the ledger writer uses one connection at a time.
-- **Tables** ([er-teams-and-keys](../../diagrams/er-teams-and-keys.md)): `teams` and `team_keys`, from `V1__teams_and_keys.sql`; `V4__team_rate_limits.sql` adds the two limits to `teams`. Rows are never deleted. Key names are unique among unrevoked keys of a team, by a partial index. IDs, times and digests come from core; the database generates nothing.
+- **Store:** `TeamStorePort` is the one port. `PostgresTeamStore` (`PostgresTeamStore.kt:37`) uses `DatabaseClient`; every write is one statement (`ON CONFLICT ... DO NOTHING RETURNING`, `COALESCE(revoked_at, $1)`), so there is no transaction and no read-then-write race. `findKey` returns revoked and expired rows, and core judges them. `StoreGuard` (`StoreGuard.kt:25`), shared with the price store and the usage ledger, holds the deadline and says which failures are an outage. The three share one connection pool; the ledger writer uses one connection at a time.
+- **Tables** ([er-teams-and-keys](../../diagrams/er-teams-and-keys.md)): `teams` and `team_keys`, from `V1__teams_and_keys.sql`; `V4__team_rate_limits.sql` adds the two limits to `teams`, and `V5__team_response_cache.sql` the cache lifetime. Rows are never deleted. Key names are unique among unrevoked keys of a team, by a partial index. IDs, times and digests come from core; the database generates nothing.
 - **Cache** (`CachingTeamStore.kt:30`, `TeamStorePort by delegate`): two Caffeine caches keyed by digest, positive and negative, so random tokens cannot evict good entries. `revokeKey` drops the entry on this replica, `createKey` drops the negative one. A `Failed` result is never cached.
-- **Admin API** (`AdminRoutes`, `AdminHandler`, `AdminRequestReader`, `AdminResponseWriter`): five team and key routes, GW-04 section 4, and `PUT /admin/v1/teams/{teamId}/limits`, RL-01 section 4. A team shows its stored limits in `rate_limits` wherever it is returned. The two price routes (`PriceRoutes`) are COST-01's and share `AdminMembers`, the paging and the reply writer. Unknown body members are refused, because `expire_at` would otherwise create a key that never expires, and a mistyped limit would lift one. Keyset paging on UUIDv7 in OpenAI's list shape. `Cache-Control: no-store` on every response, rejections included.
-- **Team settings:** `TeamSettingsBook` holds the teams that have a limit in a snapshot (`TeamStorePort.loadSettings`), loaded at startup, every 30 s and after a local `PUT`. The key cache holds no limits, so a changed limit drops no key. `TeamSettings` is the place for a later per-team setting.
-- **Startup:** `AuthConfiguration.keyHasher` validates both secrets in a bean factory, before the server binds, because Boot's binder may print a value on a constructor failure. Flyway runs the migrations (`V1` to `V4`) over JDBC, the only JDBC use. `TeamStoreWarmup` then does one lookup, retrying, so a first request pays no class loading.
+- **Admin API** (`AdminRoutes`, `AdminHandler`, `AdminRequestReader`, `AdminResponseWriter`): five team and key routes, GW-04 section 4, `PUT /admin/v1/teams/{teamId}/limits`, RL-01 section 4, and `PUT /admin/v1/teams/{teamId}/cache` and `DELETE /admin/v1/teams/{teamId}/cache/entries`, CACHE-01 section 4. A team shows its stored limits in `rate_limits` and its cache lifetime in `response_cache` wherever it is returned. The delete reads no team, so it works with Postgres down and gives 0 for an unknown team. The two price routes (`PriceRoutes`) are COST-01's and share `AdminMembers`, the paging and the reply writer. Unknown body members are refused, because `expire_at` would otherwise create a key that never expires, and a mistyped limit would lift one. Keyset paging on UUIDv7 in OpenAI's list shape. `Cache-Control: no-store` on every response, rejections included.
+- **Team settings:** `TeamSettingsBook` holds the teams that have a limit or a cache lifetime in a snapshot (`TeamStorePort.loadSettings`), loaded at startup, every 30 s and after a local `PUT`. The key cache holds neither, so a changed setting drops no key. `TeamSettings` is the place for a later per-team setting.
+- **Startup:** `AuthConfiguration.keyHasher` validates both secrets in a bean factory, before the server binds, because Boot's binder may print a value on a constructor failure. Flyway runs the migrations (`V1` to `V5`) over JDBC, the only JDBC use. `TeamStoreWarmup` then does one lookup, retrying, so a first request pays no class loading.
 - **Boundary:** `TeamStoreConfiguration` is the only `main` code naming the team store's adapters (ARCH-12).
 - **Tests:** `InMemoryTeamStore` in `gateway-core`'s `testFixtures`, wired as a scanned `@Primary` fake, keeps `./gradlew test` Docker-free. `TeamStoreContract` runs against both it and real Postgres. `PostgresBackedTest` turns the real store on with `llmgw.test.team-store=postgres`.
 
@@ -71,7 +72,7 @@ A product team calls `/v1/**` with `Authorization: Bearer llmgw_...`, the header
 
 | Postgres | Behaviour |
 |---|---|
-| Down or refused at runtime | Cached keys pass until their TTL ends; any other key and every team and key route get 503 `team_store_unavailable`; the price routes get 503 `price_store_unavailable` |
+| Down or refused at runtime | Cached keys pass until their TTL ends; any other key and every team and key route get 503 `team_store_unavailable`, `DELETE .../cache/entries` excepted; the price routes get 503 `price_store_unavailable` |
 | Slow or hung | Same, after at most `store-timeout` (1 s). Smoke: 20 concurrent cold keys, max 1024 ms |
 | Pool exhausted | Same, after `max-acquire-time` (500 ms) |
 | Down at startup | The start fails at Flyway; a replica that cannot confirm its schema takes no traffic. A hung one fails after `connectTimeout` 5 s and `socketTimeout` 60 s |
@@ -93,7 +94,7 @@ A product team calls `/v1/**` with `Authorization: Bearer llmgw_...`, the header
 
 | Property | Default | Note |
 |---|---|---|
-| `llmgw.auth.hmac-secret` | `${LLMGW_KEY_HMAC_SECRET:}` | 32 to 512 visible ASCII characters, used as bytes. Losing it invalidates every key |
+| `llmgw.auth.hmac-secret` | `${LLMGW_KEY_HMAC_SECRET:}` | 32 to 512 visible ASCII characters, used as bytes. Losing it invalidates every key. The response cache derives its own secret from it, so a new one also empties that cache |
 | `llmgw.auth.admin-key` | `${LLMGW_ADMIN_KEY:}` | Same bounds; must differ from the HMAC secret |
 | `llmgw.auth.store-timeout` | `1s` | One store operation. Positive, at most 10 s |
 | `llmgw.auth.warmup-timeout` | `10s` | The whole warm-up. Positive, at most 2 m |

@@ -22,7 +22,16 @@ class OutageLogTest {
     private val time = TestTimeSource()
     private val logger = LoggerFactory.getLogger(OutageLogTest::class.java) as Logger
     private val appender = ListAppender<ILoggingEvent>()
-    private val outage = OutageLog(time, logger)
+    private val outage =
+        OutageLog(
+            time,
+            logger,
+            OutageLog.Lines(
+                down = "Rate limits not enforced: cause={} unchecked={} chargesLost={}",
+                bug = "Rate limits not enforced because of a bug: cause={}",
+                up = "Rate limits enforced again: unchecked={} chargesLost={}",
+            ),
+        )
 
     @BeforeEach
     fun listen() {
@@ -39,11 +48,11 @@ class OutageLogTest {
 
     @Test
     fun `an outage is one WARN a minute, each with what was lost since the last line`() {
-        outage.admissionFailed(TimeoutException())
-        repeat(3) { outage.admissionFailed(TimeoutException()) }
-        outage.chargeFailed(TimeoutException())
+        outage.callFailed(TimeoutException())
+        repeat(3) { outage.callFailed(TimeoutException()) }
+        outage.writeFailed(TimeoutException())
         time += 60.seconds
-        outage.chargeFailed(RedisException("canary"))
+        outage.writeFailed(RedisException("canary"))
 
         assertEquals(
             listOf(
@@ -57,11 +66,11 @@ class OutageLogTest {
     @Test
     fun `a success ends an outage with one INFO and does not reset the minute`() {
         outage.answered()
-        outage.admissionFailed(TimeoutException())
-        outage.admissionFailed(TimeoutException())
+        outage.callFailed(TimeoutException())
+        outage.callFailed(TimeoutException())
         repeat(5) {
             outage.answered()
-            outage.admissionFailed(TimeoutException())
+            outage.callFailed(TimeoutException())
         }
 
         assertEquals(
@@ -71,6 +80,45 @@ class OutageLogTest {
             ),
             lines(),
         )
+    }
+
+    @Test
+    fun `an outage a write reported ends with a write, not with a read`() {
+        outage.writeFailed(RedisException("full"))
+        repeat(3) { outage.readAnswered() }
+        assertEquals(1, lines().size)
+
+        outage.writeFailed(RedisException("full"))
+        outage.answered()
+
+        assertEquals(
+            listOf(
+                "WARN Rate limits not enforced: cause=RedisException unchecked=0 chargesLost=1",
+                "INFO Rate limits enforced again: unchecked=0 chargesLost=1",
+            ),
+            lines(),
+        )
+    }
+
+    @Test
+    fun `an outage a read reported ends with either`() {
+        outage.callFailed(TimeoutException())
+        outage.readAnswered()
+        time += 60.seconds
+        outage.callFailed(TimeoutException())
+        outage.answered()
+
+        assertEquals(listOf("WARN", "INFO", "WARN", "INFO"), lines().map { it.substringBefore(' ') })
+    }
+
+    @Test
+    fun `a failed read during an outage of writes does not let a read end it`() {
+        outage.writeFailed(RedisException("full"))
+        time += 60.seconds
+        outage.callFailed(TimeoutException())
+        outage.readAnswered()
+
+        assertEquals(listOf("WARN", "WARN"), lines().map { it.substringBefore(' ') })
     }
 
     @Test
@@ -85,8 +133,8 @@ class OutageLogTest {
 
     @Test
     fun `a bug is an ERROR of its own, once a minute`() {
-        outage.admissionFailed(TimeoutException())
-        repeat(3) { outage.admissionFailed(IllegalStateException("canary")) }
+        outage.callFailed(TimeoutException())
+        repeat(3) { outage.callFailed(IllegalStateException("canary")) }
 
         assertEquals("ERROR Rate limits not enforced because of a bug: cause=IllegalStateException", lines().last())
         assertEquals(2, lines().size)

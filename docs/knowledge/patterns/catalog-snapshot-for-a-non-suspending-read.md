@@ -6,7 +6,7 @@ status: active
 tags: [caching, coroutines, postgres, startup, resilience]
 related: [systems/cost, systems/rate-limiting, patterns/port-fake-proved-by-a-shared-contract-test, bugs/price-add-gives-500-after-storing-the-row, gotchas/blockhound-does-not-watch-dispatchers-default]
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 source_files:
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/cost/PriceBook.kt
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/cost/PriceCatalog.kt
@@ -49,3 +49,7 @@ RTE-01's route table is the next candidate.
 ## Revision (2026-12-28)
 
 RL-01 is the second use: `TeamSettingsBook` holds the limits of the teams that have any, read before each call and at the end of a stream. The loop moved out of `PriceCatalogRefresher` into `SnapshotRefresher`, which takes a `Snapshot(name, missing, refresh)`; a new snapshot is one bean of it. Its empty state is an empty map, not null, so before the first load only the configured defaults apply (ADR-RL-01-006, [RL-01](../../specs/RL-01-team-rate-limits.md)).
+
+## Revision (2026-12-29)
+
+CACHE-01 adds a team's cache lifetime to `TeamSettingsBook`: one more column in the same load, not a second snapshot. Because a failed refresh keeps the last object with no age limit, a replica cut off from Postgres goes on with a setting that was turned off elsewhere. Deleting a team's cached replies for good has to wait for it ([caching](../systems/caching.md#deleting-a-teams-data)).

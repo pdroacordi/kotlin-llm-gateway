@@ -11,6 +11,8 @@ import org.springframework.web.server.MethodNotAllowedException
 object AdminRoutes {
     private const val TEAMS = "/admin/v1/teams"
     private const val LIMITS = "$TEAMS/{teamId}/limits"
+    private const val CACHE = "$TEAMS/{teamId}/cache"
+    private const val CACHE_ENTRIES = "$CACHE/entries"
     private const val KEYS = "$TEAMS/{teamId}/keys"
     private const val REVOKE = "$KEYS/{keyId}/revoke"
 
@@ -21,6 +23,10 @@ object AdminRoutes {
             path(TEAMS) { request -> notAllowed(request, HttpMethod.GET, HttpMethod.POST) }
             PUT(LIMITS, handler::setLimits)
             path(LIMITS) { request -> notAllowed(request, HttpMethod.PUT) }
+            PUT(CACHE, handler::setCache)
+            path(CACHE) { request -> notAllowed(request, HttpMethod.PUT) }
+            DELETE(CACHE_ENTRIES, handler::deleteCacheEntries)
+            path(CACHE_ENTRIES) { request -> notAllowed(request, HttpMethod.DELETE) }
             POST(KEYS, handler::createKey)
             GET(KEYS, handler::listKeys)
             path(KEYS) { request -> notAllowed(request, HttpMethod.GET, HttpMethod.POST) }

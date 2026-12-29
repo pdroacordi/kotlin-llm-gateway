@@ -1,5 +1,7 @@
 package io.github.pdroacordi.llmgateway.gateway.infra.otel
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheFinding
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheOutcome
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Deployment
 import io.github.pdroacordi.llmgateway.gateway.core.chat.DeploymentId
 import io.github.pdroacordi.llmgateway.gateway.core.chat.FinishReason
@@ -276,13 +278,17 @@ class OtelTracing internal constructor(
             val stages =
                 AuthScope.entries.map(Stage::Authentication) +
                     Stage.RateLimit +
+                    Stage.CacheLookup +
                     Stage.Chat(deployment, stream = true) +
                     Stage.Embeddings(deployment)
             val endings =
                 listOf(Ending.Passed, Ending.Failed(WARM_UP_STATUS, "warm_up"), Ending.Cancelled, Ending.Crashed)
             val trace = tracing.begin("GET", "http", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
             val refused = Admission.Refused(LimitKind.TOKENS, 1.seconds, null, null)
-            stages.forEach { stage -> endings.forEach { trace.begin(stage).end(StageResult(it, generation, refused)) } }
+            val hit = CacheFinding(CacheOutcome.HIT, 1.seconds)
+            stages.forEach { stage ->
+                endings.forEach { trace.begin(stage).end(StageResult(it, generation, refused, hit)) }
+            }
             trace.end(ServerResult(WARM_UP_STATUS, "/warm-up", null, null, "warm_up", disconnected = true))
         }
     }

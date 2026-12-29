@@ -261,6 +261,22 @@ class StartupFailureTest {
     }
 
     @ParameterizedTest
+    @CsvSource(
+        "lookup-timeout, 0ms",
+        "lookup-timeout, 1001ms",
+        "max-entry-size, 1023B",
+        "max-entry-size, 1025KB",
+    )
+    fun `a cache property out of bounds stops the app, naming the property`(
+        property: String,
+        value: String,
+    ) {
+        val failure = start("--llmgw.cache.$property=$value")
+
+        assertTrue("llmgw.cache.$property" in failure.chain()) { failure.chain() }
+    }
+
+    @ParameterizedTest
     @ValueSource(
         strings = [
             "redis://user:$CANARY@127.0.0.1:6390",

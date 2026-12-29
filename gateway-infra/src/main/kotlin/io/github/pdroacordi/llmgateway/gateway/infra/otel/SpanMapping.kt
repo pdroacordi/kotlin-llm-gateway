@@ -64,7 +64,7 @@ internal object SpanMapping {
 
     fun kind(stage: Stage): SpanKind =
         when (stage) {
-            is Stage.Authentication, Stage.RateLimit -> SpanKind.INTERNAL
+            is Stage.Authentication, Stage.RateLimit, Stage.CacheLookup -> SpanKind.INTERNAL
             is Stage.Chat, is Stage.Embeddings -> SpanKind.CLIENT
         }
 
@@ -73,6 +73,7 @@ internal object SpanMapping {
         when (stage) {
             is Stage.Authentication -> OwnStageMapping.AUTH
             Stage.RateLimit -> OwnStageMapping.RATE_LIMIT
+            Stage.CacheLookup -> OwnStageMapping.CACHE_LOOKUP
             is Stage.Chat -> CHAT
             is Stage.Embeddings -> EMBEDDINGS
         }
@@ -84,6 +85,7 @@ internal object SpanMapping {
         when (stage) {
             is Stage.Authentication -> OwnStageMapping.authentication(stage, result.ending)
             Stage.RateLimit -> OwnStageMapping.rateLimit(result)
+            Stage.CacheLookup -> OwnStageMapping.cacheLookup(result)
             is Stage.Chat -> chat(stage, result)
             is Stage.Embeddings -> modelCall(EMBEDDINGS, stage.deployment, result) { }
         }

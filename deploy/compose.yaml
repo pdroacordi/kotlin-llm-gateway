@@ -41,8 +41,18 @@ services:
 
   redis:
     image: redis:8.10.3-trixie
-    # Soft state by design: no persistence. maxmemory and eviction belong to CACHE-01.
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # Soft state by design: no persistence. Rate limits and cached replies share it, so a full one must evict and not
+    # refuse writes, which would switch the limits off. 384 MB leaves room under the container's limit for the rest.
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 384mb
+      - --maxmemory-policy
+      - allkeys-lru
     ports:
       - "127.0.0.1:${LLMGW_REDIS_PORT:-6390}:6379"
     healthcheck:

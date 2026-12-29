@@ -34,6 +34,8 @@ internal object AnthropicStopReasons {
             "refusal" to FinishReason("content_filter"),
         )
 
+    fun isKnown(stopReason: String?): Boolean = stopReason in REASONS
+
     fun finishReason(stopReason: String): FinishReason =
         REASONS[stopReason] ?: STOP.also {
             log.warn("Unknown stop reason: value={}", ProviderErrorFields.safeCode(stopReason))
@@ -48,7 +50,10 @@ internal class AnthropicResponseReader(
 ) {
     fun read(body: ByteArray): ProviderResult.Completed? =
         trees.readTreeOrNull(body)?.let { tree ->
-            completion(tree)?.let { ProviderResult.Completed(it, AnthropicUsageReader.read(tree.get("usage"))) }
+            completion(tree)?.let {
+                val usage = AnthropicUsageReader.read(tree.get("usage"))
+                ProviderResult.Completed(it, usage, endKnown = AnthropicStopReasons.isKnown(stopReason(tree)))
+            }
         }
 
     private fun completion(tree: JsonNode): ChatCompletion? {
@@ -73,10 +78,10 @@ internal class AnthropicResponseReader(
         }
     }
 
-    private fun finishReason(tree: JsonNode): FinishReason {
-        val stopReason = tree.get("stop_reason")?.takeIf { it.isString }?.stringValue()
-        return AnthropicStopReasons.finishReason(stopReason ?: AnthropicStopReasons.END_TURN)
-    }
+    private fun stopReason(tree: JsonNode): String? = tree.get("stop_reason")?.takeIf { it.isString }?.stringValue()
+
+    private fun finishReason(tree: JsonNode): FinishReason =
+        AnthropicStopReasons.finishReason(stopReason(tree) ?: AnthropicStopReasons.END_TURN)
 
     private fun blocks(content: JsonNode): Blocks? {
         val blocks = Blocks()

@@ -10,8 +10,13 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Agent version | An immutable snapshot of an agent definition. A run pins one version. | `AgentVersion` |
 | API key | Ambiguous, so the code avoids it: a client presents a team key, and an adapter presents a provider key. The class `ApiKey` is only the provider key. | see Team key, Provider key |
 | Budget | A spend limit for a team over a period. Soft: alert. Hard: reject or downgrade (RTE-04). | `Budget` |
-| Cache hit (exact) | A response served because a normalized request with the same key was stored before. | `CacheOutcome.EXACT_HIT` |
-| Cache hit (semantic) | A response served because a stored request is similar enough (above the threshold) in embedding space. | `CacheOutcome.SEMANTIC_HIT` |
+| Cache bypass | A chat of a team with the cache on for which the cache was not read: the client sent `no-cache` or `max-age=0`, or the request searches the web. | `CacheLookup.Bypassed`, `CacheStatus.BYPASS` |
+| Cache directive | What a client asks of the cache for one request, by `cache-control` or `x-gateway-cache-ttl`: how old an answer may be, whether to store the new one, and for how long. | `CacheDirectives` |
+| Cache entry | One stored reply of a team, with its deployment, usage and the time it was stored, never the prompt. Named by a cache key and gone at its expiry. | `CachedReply` |
+| Cache hit (exact) | A response served because the same team sent an equal request before, equal meaning that the provider would get the same one. | `CacheLookup.Hit`, `ChatOutcome.Replayed` |
+| Cache hit (semantic) | A response served because a stored request is similar enough (above the threshold) in embedding space. Planned (CACHE-02). | (a new `CacheLookup` variant) |
+| Cache key | The HMAC of a team, the resolved provider and model, and the request less a short list of members. Keyed, so that its name in Redis does not confirm a guessed prompt. | `CacheKey`, `CacheKeys` |
+| Cache lifetime | How long a team's replies may answer again, 1 s to 24 h, set by the operator. None means the cache is off. | `CacheTtl`, `Team.cacheTtl` |
 | Call index | Which provider call of a request, from 0. With the request ID it is the key of a usage event, so a retry or a repair call has a row of its own. | `CallIndex`, `UsageEventId` |
 | Charge | The tokens of one provider call added to its team's bucket after the call, once, and never retried. | `BufferedTokenCharges`, `RateLimiterPort.charge` |
 | Chat call | One provider call with its request ID, team, deployment and request. | `ChatCall` |
@@ -69,7 +74,7 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Server span | The root span of a request's trace, from subscription to the response's last signal. Holds the status, route, request ID, team and error code. | `ServerSpan`, `ServerTrace` |
 | Shared container | One Testcontainers container per test JVM for a backing service, started on first use and removed by Ryuk when the JVM ends; never stopped by a test or a Spring context. | `SharedPostgres`, `SharedRedis`, `SharedRedpanda`, `SharedMockProvider` |
 | Stack check | The script that checks a running local stack: services, health, loopback ports, OTLP traces to Jaeger and metrics to Prometheus, Prometheus targets, Grafana datasources; one `PASS` or `FAIL` line per check. | `tools/smoke/stack-check.sh` |
-| Stage span | The span of one pipeline stage that does I/O or takes a policy decision (`auth`, `rate_limit`, `chat`, `embeddings`), a child of the server span. Its facts are typed; only the adapter knows attribute names. | `Stage`, `StageSpan`, `StageResult` |
+| Stage span | The span of one pipeline stage that does I/O or takes a policy decision (`auth`, `rate_limit`, `cache_lookup`, `chat`, `embeddings`), a child of the server span. Its facts are typed; only the adapter knows attribute names. | `Stage`, `StageSpan`, `StageResult` |
 | Step | One unit inside a run: a model call, a tool call or an approval. | `Step` |
 | Stream decoder | The provider's part of a stream: one upstream SSE event to chunks and a state, with no threads or timers. | `StreamDecoder`, `StreamLifecycle` |
 | Stream event | The sealed values of a stream, ending in one terminal event. | `ProviderStreamEvent`, `ChatStreamEvent` |
@@ -78,7 +83,7 @@ Domain terms, alphabetical, with the code identifier each maps to. Identifiers a
 | Team | The tenant: owns keys, limits, budgets, routes and policies. Every request resolves to one. | `Team` |
 | Team context | The coroutine element holding the team, present only on an authenticated `/v1` request, so its presence is the proof. | `TeamContext` |
 | Team key | The secret a team presents on every `/v1` request: `llmgw_` plus 43 base64url characters. Stored as a key digest, shown once at creation. | `TeamKeySecret`, `TeamKey` |
-| Team settings | What a request needs of a team that has a setting, today its limits, read from a snapshot refreshed every 30 s. | `TeamSettings`, `TeamSettingsBook` |
+| Team settings | What a request needs of a team that has a setting, today its limits and its cache lifetime, read from a snapshot refreshed every 30 s. | `TeamSettings`, `TeamSettingsBook` |
 | Team store | The port for teams and keys: Postgres behind a Caffeine cache, the source of truth for who may call. | `TeamStorePort`, `PostgresTeamStore`, `CachingTeamStore` |
 | Thinking block | A provider reasoning block with an opaque signature, never put in `content`. A reply carries it in `llmgw.thinking_blocks`; a client echoes it on the assistant message in a tool loop. | `HeldThinking` |
 | Time to first chunk | From the port call to the first content or tool-call text of a stream, in seconds on the span. A role-only chunk does not count, so it is not TTFT. | `StreamSummary.timeToFirstChunk`, `gen_ai.response.time_to_first_chunk` |

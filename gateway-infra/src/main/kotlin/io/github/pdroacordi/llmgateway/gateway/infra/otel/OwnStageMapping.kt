@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.infra.otel
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheOutcome
 import io.github.pdroacordi.llmgateway.gateway.core.error.ErrorCodes
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.Admission
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.LimitKind
@@ -14,6 +15,7 @@ import io.opentelemetry.api.common.AttributesBuilder
 internal object OwnStageMapping {
     const val AUTH = "auth"
     const val RATE_LIMIT = "rate_limit"
+    const val CACHE_LOOKUP = "cache_lookup"
     private const val SERVER_ERROR = 500
 
     fun authentication(
@@ -50,6 +52,27 @@ internal object OwnStageMapping {
             is Admission.Refused -> "refused"
             Admission.Unchecked -> "unchecked"
             Admission.Unlimited -> null
+        }
+
+    fun cacheLookup(result: StageResult): SpanFacts {
+        val attributes = Attributes.builder()
+        result.cache?.let { finding ->
+            attributes.put(LLMGW_CACHE_OUTCOME, finding.outcome.label())
+            finding.age?.let { attributes.put(LLMGW_CACHE_AGE, it.inWholeSeconds) }
+        }
+        // Whatever the store answered, the call goes on.
+        val failed = result.ending is Ending.Crashed
+        attributes.ending(result.ending, failed)
+        return SpanFacts(CACHE_LOOKUP, attributes.build(), failed)
+    }
+
+    private fun CacheOutcome.label(): String =
+        when (this) {
+            CacheOutcome.HIT -> "hit"
+            CacheOutcome.MISS -> "miss"
+            CacheOutcome.EXPIRED -> "expired"
+            CacheOutcome.CORRUPT -> "corrupt"
+            CacheOutcome.UNAVAILABLE -> "unavailable"
         }
 
     private fun LimitKind.label(): String =

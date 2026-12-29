@@ -1,6 +1,7 @@
 package io.github.pdroacordi.llmgateway.gateway.app.admin
 
 import io.github.pdroacordi.llmgateway.gateway.app.error.GatewayErrorException
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError.InvalidRequest
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
@@ -17,7 +18,7 @@ import java.time.Instant
 import kotlin.jvm.optionals.getOrNull
 import kotlin.uuid.Uuid
 
-/** The validation tables of GW-04 and RL-01 section 4. No failure quotes a value. */
+/** The validation tables of GW-04, RL-01 and CACHE-01, section 4 of each. No failure quotes a value. */
 internal object AdminRequestReader {
     data class NewKey(
         val name: ResourceName,
@@ -43,19 +44,26 @@ internal object AdminRequestReader {
     fun limits(body: ObjectNode): TeamLimits {
         body.refuseOtherMembers(setOf(REQUESTS_PER_MINUTE, TOKENS_PER_MINUTE))
         val requests =
-            perMinute(
+            integerOrNull(
                 body,
                 REQUESTS_PER_MINUTE,
                 RequestsPerMinute.MAX.toLong(),
                 InvalidRequest.requestsPerMinuteInvalid,
             )
         val tokens =
-            perMinute(body, TOKENS_PER_MINUTE, TokensPerMinute.MAX, InvalidRequest.tokensPerMinuteInvalid)
+            integerOrNull(body, TOKENS_PER_MINUTE, TokensPerMinute.MAX, InvalidRequest.tokensPerMinuteInvalid)
         return TeamLimits(requests?.let { RequestsPerMinute(it.toInt()) }, tokens?.let(::TokensPerMinute))
     }
 
-    // Null only when the member is JSON null: a missing one could lift a limit in silence.
-    private fun perMinute(
+    fun cacheTtl(body: ObjectNode): CacheTtl? {
+        body.refuseOtherMembers(setOf(TTL_SECONDS))
+        val seconds =
+            integerOrNull(body, TTL_SECONDS, CacheTtl.MAX_SECONDS.toLong(), InvalidRequest.cacheTtlSecondsInvalid)
+        return seconds?.let { CacheTtl(it.toInt()) }
+    }
+
+    // Null only when the member is JSON null: a missing one could lift a limit or empty a setting in silence.
+    private fun integerOrNull(
         body: ObjectNode,
         name: String,
         maximum: Long,

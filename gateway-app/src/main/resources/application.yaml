@@ -92,15 +92,20 @@ llmgw:
     # From the environment only.
     username: ${LLMGW_REDIS_USERNAME:}
     password: ${LLMGW_REDIS_PASSWORD:}
-    # One attempt, and what the start may wait for Redis, which it does not need. Positive, at most 10s.
+    # One attempt, and what the start may wait for each of the two connections, which it does not need. Positive, at most 10s.
     connect-timeout: 2s
   rate-limit:
     # One decision or charge; past it a call goes on unchecked. 1ms to 1s (ADR-RL-01-005).
     timeout: 100ms
     # default-requests-per-minute (1 to 1000000) and default-tokens-per-minute (1 to 1000000000) are for a team with no
     # limit of its own. Unset: no limit.
+  cache:
+    # What a Redis that hangs adds to a non-stream chat of a team with the cache on. 1ms to 1s (ADR-027).
+    lookup-timeout: 50ms
+    # A larger reply is not stored. 1KB to 1MB.
+    max-entry-size: 256KB
   team-settings:
-    # How long a limit changed on one replica can take to reach another. Positive, at most 5m (ADR-RL-01-006).
+    # How long a setting changed on one replica can take to reach another. Positive, at most 5m (ADR-RL-01-006).
     refresh-interval: 30s
     # The first load, attempts included; the start goes on with the defaults after it. Positive, at most 2m.
     startup-timeout: 10s
@@ -205,7 +210,7 @@ logging:
     # It warns on every batch while a full queue drops spans, which an outage under load makes constant. Queue drops are
     # silent until OBS-02, and what else it logs, an exporter that throws, ReportingSpanExporter reports.
     io.opentelemetry.sdk.trace.export.BatchSpanProcessor: off
-    # It warns, with the address, every 10 s of an outage; RedisRateLimiter warns once a minute instead.
+    # It warns, with the address, every 10 s of an outage; RedisRateLimiter and RedisResponseCache warn once a minute.
     io.lettuce.core: off
 
 management:

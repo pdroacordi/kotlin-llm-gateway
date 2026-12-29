@@ -24,12 +24,12 @@ data class RedisRateLimiterStats(
 
 /** One bucket per team in Redis, decided by one script. A failure lets the call through (ADR-RL-01-005). */
 class RedisRateLimiter(
-    private val connection: RedisConnection,
+    private val connection: RedisConnection<String>,
     timeout: Duration,
     time: TimeSource = TimeSource.Monotonic,
 ) : RateLimiterPort {
     private val script = RateLimitScript(connection, timeout)
-    private val outage = OutageLog(time, log)
+    private val outage = OutageLog(time, log, LINES)
     private val allowed = AtomicLong()
     private val refused = LimitKind.entries.associateWith { AtomicLong() }
     private val unchecked = FailureCause.entries.associateWith { AtomicLong() }
@@ -55,7 +55,7 @@ class RedisRateLimiter(
         val admission =
             step(team, limits, ADMIT) { failure ->
                 unchecked.getValue(FailureCause.of(failure)).incrementAndGet()
-                outage.admissionFailed(failure)
+                outage.callFailed(failure)
             }
         if (admission is Admission.Admitted) allowed.incrementAndGet()
         if (admission is Admission.Refused) refused.getValue(admission.by).incrementAndGet()
@@ -70,7 +70,7 @@ class RedisRateLimiter(
         val result =
             step(team, limits, BucketStep(addTokens = tokens.value)) { failure ->
                 chargesFailed.incrementAndGet()
-                outage.chargeFailed(failure)
+                outage.writeFailed(failure)
             }
         return result != Admission.Unchecked
     }
@@ -104,6 +104,13 @@ class RedisRateLimiter(
         val ADMIT = BucketStep(needRequests = 1, needTokens = 1, addRequests = 1)
         const val WARM_UP_KEY = "llmgw:rl:{warm-up}"
         val log: Logger = LoggerFactory.getLogger(RedisRateLimiter::class.java)
+
+        val LINES =
+            OutageLog.Lines(
+                down = "Rate limits not enforced: cause={} unchecked={} chargesLost={}",
+                bug = "Rate limits not enforced because of a bug: cause={}",
+                up = "Rate limits enforced again: unchecked={} chargesLost={}",
+            )
 
         // The braces are a Cluster hash tag: every key of a team shares a slot.
         fun key(team: TeamId): String = "llmgw:rl:{$team}"

@@ -18,6 +18,11 @@ private val RFC_3339 = Regex("""\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([
 internal const val REQUESTS_PER_MINUTE = "requests_per_minute"
 internal const val TOKENS_PER_MINUTE = "tokens_per_minute"
 
+internal const val RESPONSE_CACHE = "response_cache"
+
+// Of a team's `response_cache` and of the body that sets it.
+internal const val TTL_SECONDS = "ttl_seconds"
+
 // A typo of an optional member would otherwise take its default in silence (ADR-GW-04-007).
 internal fun ObjectNode.refuseOtherMembers(allowed: Set<String>) {
     if (!allowed.containsAll(propertyNames())) {

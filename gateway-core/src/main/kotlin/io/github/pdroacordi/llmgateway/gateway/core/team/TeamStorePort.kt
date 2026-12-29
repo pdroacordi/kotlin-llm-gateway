@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.team
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
@@ -20,17 +21,20 @@ value class TeamKeyId(
     override fun toString(): String = value.toString()
 }
 
+/** [cacheTtl] null: the response cache is off for the team. */
 data class Team(
     val id: TeamId,
     val name: ResourceName,
     val createdAt: Instant,
     val limits: TeamLimits = TeamLimits.NONE,
+    val cacheTtl: CacheTtl? = null,
 )
 
 /** What a request needs of a team that has a setting. */
 data class TeamSettings(
     val team: TeamId,
     val limits: TeamLimits,
+    val cacheTtl: CacheTtl? = null,
 )
 
 /** What the admin API shows of a key. No digest and no plain value. */
@@ -107,6 +111,12 @@ interface TeamStorePort {
     suspend fun setLimits(
         team: TeamId,
         limits: TeamLimits,
+    ): StoreResult<Team>
+
+    /** Null turns the response cache off. */
+    suspend fun setCacheTtl(
+        team: TeamId,
+        ttl: CacheTtl?,
     ): StoreResult<Team>
 
     /** Every team that has a setting, for the snapshot. */

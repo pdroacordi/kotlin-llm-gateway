@@ -16,7 +16,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 // One case per row of FND-04 section 4, "Implemented by FND-04", and of section 4 of GW-01, GW-04, GW-05, COST-01,
-// COST-02 and RL-01.
+// COST-02, RL-01 and CACHE-01.
 class ErrorReplyTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
@@ -476,6 +476,16 @@ class ErrorReplyTest {
                         SERVER,
                         null,
                         "usage_ledger_unavailable",
+                    ),
+                ),
+                Arguments.of(
+                    named("response cache unavailable", ResponseCacheUnavailable),
+                    ErrorReply(
+                        503,
+                        "The gateway cannot reach its response cache. $REPORT",
+                        SERVER,
+                        null,
+                        "response_cache_unavailable",
                     ),
                 ),
                 Arguments.of(

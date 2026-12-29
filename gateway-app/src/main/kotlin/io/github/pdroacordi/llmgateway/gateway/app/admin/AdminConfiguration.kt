@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.app.admin
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.ResponseCachePort
 import io.github.pdroacordi.llmgateway.gateway.core.cost.PriceAdminService
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamAdminService
 import org.springframework.context.annotation.Bean
@@ -13,8 +14,9 @@ class AdminConfiguration {
     @Bean
     fun adminHandler(
         service: TeamAdminService,
+        cache: ResponseCachePort,
         mapper: JsonMapper,
-    ): AdminHandler = AdminHandler(service, mapper)
+    ): AdminHandler = AdminHandler(service, cache, mapper)
 
     @Bean
     fun priceHandler(

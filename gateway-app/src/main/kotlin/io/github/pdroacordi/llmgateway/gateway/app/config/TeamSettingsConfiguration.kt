@@ -21,7 +21,7 @@ class TeamSettingsConfiguration {
     ): SnapshotRefresher {
         properties.validate()
         return SnapshotRefresher(
-            Snapshot("Team settings", "changed limits", book::refresh),
+            Snapshot("Team settings", "changed settings", book::refresh),
             properties.refreshInterval.toKotlinDuration(),
             properties.startupTimeout.toKotlinDuration(),
         )

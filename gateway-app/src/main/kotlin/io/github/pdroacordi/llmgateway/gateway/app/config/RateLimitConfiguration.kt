@@ -17,11 +17,12 @@ import kotlin.time.toKotlinDuration
 @EnableConfigurationProperties(RedisProperties::class, RateLimitProperties::class)
 class RateLimitConfiguration {
     @Bean
-    fun redisConnection(properties: RedisProperties): RedisConnection = RedisConnection(properties.toSettings())
+    fun redisConnection(properties: RedisProperties): RedisConnection<String> =
+        RedisConnection.ofText(properties.toSettings())
 
     @Bean
     fun redisRateLimiter(
-        connection: RedisConnection,
+        connection: RedisConnection<String>,
         properties: RateLimitProperties,
     ): RedisRateLimiter {
         properties.validate()

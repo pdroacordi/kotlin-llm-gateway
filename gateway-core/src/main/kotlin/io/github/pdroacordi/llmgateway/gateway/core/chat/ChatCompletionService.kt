@@ -1,5 +1,10 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheDirectives
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheLookup
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheStatus
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CachedReply
+import io.github.pdroacordi.llmgateway.gateway.core.cache.ResponseCache
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CallIndex
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CallMeter
@@ -20,6 +25,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
+import kotlin.time.Duration
 import kotlin.time.TimeSource
 
 sealed interface ChatOutcome {
@@ -28,6 +34,14 @@ sealed interface ChatOutcome {
         val completion: ChatCompletion,
         val usage: Usage,
         val cost: CallCost,
+        /** Null: the cache had no part in it. */
+        val cache: CacheStatus? = null,
+    ) : ChatOutcome
+
+    /** A stored reply, [age] old. No provider was called, so there is nothing to price. */
+    data class Replayed(
+        val reply: CachedReply,
+        val age: Duration,
     ) : ChatOutcome
 
     data class Rejected(
@@ -36,8 +50,9 @@ sealed interface ChatOutcome {
 }
 
 /**
- * One chat call end to end: resolve, call the port, fill in usage. RTE-02 adds retries and fallback here, inside the
- * model-call span, each attempt with its own `CallIndex`. [time] measures a stream's time to first chunk.
+ * One chat call end to end: resolve, ask the cache, call the port, fill in usage. RTE-02 adds retries and fallback
+ * here, inside the model-call span, each attempt with its own `CallIndex`. [time] measures a stream's time to first
+ * chunk.
  */
 class ChatCompletionService(
     private val resolver: ModelResolver,
@@ -45,28 +60,55 @@ class ChatCompletionService(
     private val estimator: UsageEstimator,
     private val time: TimeSource,
     private val meter: CallMeter,
+    private val cache: ResponseCache,
 ) {
     suspend fun complete(
         requestId: RequestId,
         team: TeamId,
         request: ChatRequest,
         trace: RequestTrace,
+        directives: CacheDirectives = CacheDirectives(),
     ): ChatOutcome {
-        val deployment = resolver.resolve(request.model)
-        val metered = meteredCall(requestId, team, deployment)
-        return trace.stage(Stage.Chat(deployment, stream = false), ::stageResult) {
+        val call = ChatCall(requestId, team, resolver.resolve(request.model), request)
+        val lookup = cache.lookup(call, directives, trace)
+        if (lookup is CacheLookup.Hit) return ChatOutcome.Replayed(lookup.reply, lookup.age)
+        val answer = ask(call, trace)
+        // Past the span and the event: a bug in the cache must not make the call end twice.
+        answer.completed?.let { cache.offer(call, lookup, it) }
+        return when (val outcome = answer.outcome) {
+            is ChatOutcome.Answered -> outcome.copy(cache = lookup.status())
+            else -> outcome
+        }
+    }
+
+    private class Answer(
+        val outcome: ChatOutcome,
+        val stage: StageResult,
+        val completed: ProviderResult.Completed? = null,
+    )
+
+    private suspend fun ask(
+        call: ChatCall,
+        trace: RequestTrace,
+    ): Answer {
+        val metered = meteredCall(call.requestId, call.team, call.deployment)
+        return trace.stage(Stage.Chat(call.deployment, stream = false), Answer::stage) {
             // Inside the stage: a span that fails to end must not record the call a second time.
             meter.metering(metered) {
-                when (val result = port.complete(ChatCall(requestId, team, deployment, request))) {
+                when (val result = port.complete(call)) {
                     is ProviderResult.Completed -> {
-                        val usage = result.usage ?: estimator.estimate(request, result.completion)
+                        val usage = result.usage ?: estimator.estimate(call.request, result.completion)
                         val cost = meter.answered(metered, usage, result.completion.model)
-                        ChatOutcome.Answered(deployment, result.completion, usage, cost)
+                        Answer(
+                            ChatOutcome.Answered(call.deployment, result.completion, usage, cost),
+                            StageResult(Ending.Passed, generation(result.completion, usage)),
+                            result,
+                        )
                     }
 
                     is ProviderResult.Failed -> {
                         meter.failed(metered, result.failure)
-                        ChatOutcome.Rejected(result.failure)
+                        Answer(ChatOutcome.Rejected(result.failure), StageResult(result.failure.toEnding()))
                     }
                 }
             }
@@ -112,10 +154,11 @@ private fun meteredCall(
     deployment: Deployment,
 ): MeteredCall = MeteredCall(UsageEventId(requestId, CallIndex.FIRST), team, CallOperation.CHAT, deployment)
 
-private fun stageResult(outcome: ChatOutcome): StageResult =
-    when (outcome) {
-        is ChatOutcome.Answered -> StageResult(Ending.Passed, generation(outcome.completion, outcome.usage))
-        is ChatOutcome.Rejected -> StageResult(outcome.error.toEnding())
+private fun CacheLookup.status(): CacheStatus? =
+    when (this) {
+        is CacheLookup.Miss -> CacheStatus.MISS
+        is CacheLookup.Bypassed -> CacheStatus.BYPASS
+        is CacheLookup.Hit, CacheLookup.Off -> null
     }
 
 private fun generation(

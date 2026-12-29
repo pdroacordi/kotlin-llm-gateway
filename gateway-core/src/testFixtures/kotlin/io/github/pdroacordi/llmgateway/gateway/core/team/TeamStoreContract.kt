@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.team
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.RequestsPerMinute
@@ -312,7 +313,26 @@ abstract class TeamStoreContract {
         }
 
     @Test
-    fun `loadSettings returns only the teams with a limit`() =
+    fun `a cache lifetime is set, changed and taken away, and leaves the limits alone`() =
+        runBlocking {
+            val team = store.setLimits(createdTeam().id, MOST).ok()
+
+            val on = store.setCacheTtl(team.id, CacheTtl(86_400)).ok()
+            assertEquals(team.copy(cacheTtl = CacheTtl(86_400)), on)
+            assertEquals(listOf(on), store.listTeams(PageRequest()).ok().items)
+            assertEquals(CacheTtl(1), store.setCacheTtl(team.id, CacheTtl(1)).ok().cacheTtl)
+            assertEquals(CacheTtl(1), store.setLimits(team.id, TeamLimits.NONE).ok().cacheTtl)
+            assertEquals(team.copy(limits = TeamLimits.NONE), store.setCacheTtl(team.id, null).ok())
+        }
+
+    @Test
+    fun `a cache lifetime for an unknown team is TeamNotFound`() =
+        runBlocking {
+            assertEquals(TeamStoreFailure.TeamNotFound, store.setCacheTtl(TeamId(nextId()), CacheTtl(1)).failure())
+        }
+
+    @Test
+    fun `loadSettings returns only the teams with a limit or a cache lifetime`() =
         runBlocking {
             createdTeam()
             val requests = createdTeam()
@@ -321,9 +341,15 @@ abstract class TeamStoreContract {
             val tokensOnly = TeamLimits(null, TokensPerMinute(1))
             store.setLimits(requests.id, requestsOnly).ok()
             store.setLimits(tokens.id, tokensOnly).ok()
+            val cached = createdTeam()
+            store.setCacheTtl(cached.id, CacheTtl(60)).ok()
 
             assertEquals(
-                setOf(TeamSettings(requests.id, requestsOnly), TeamSettings(tokens.id, tokensOnly)),
+                setOf(
+                    TeamSettings(requests.id, requestsOnly),
+                    TeamSettings(tokens.id, tokensOnly),
+                    TeamSettings(cached.id, TeamLimits.NONE, CacheTtl(60)),
+                ),
                 store.loadSettings().ok().toSet(),
             )
         }

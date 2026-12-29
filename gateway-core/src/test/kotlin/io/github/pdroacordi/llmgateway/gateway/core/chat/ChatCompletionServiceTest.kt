@@ -1,5 +1,10 @@
 package io.github.pdroacordi.llmgateway.gateway.core.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheDirectives
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheOutcome
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheStatus
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
+import io.github.pdroacordi.llmgateway.gateway.core.cache.TestResponseCache
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CallCost
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CallIndex
 import io.github.pdroacordi.llmgateway.gateway.core.cost.CallOperation
@@ -33,6 +38,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration
 import kotlin.time.TestTimeSource
 import kotlin.uuid.Uuid
 
@@ -51,6 +57,7 @@ class ChatCompletionServiceTest {
     }
 
     private val trace = RecordingTrace()
+    private val cached = TestResponseCache()
     private val metered = TestMeter(DEPLOYMENT)
 
     private fun event(
@@ -68,7 +75,14 @@ class ChatCompletionServiceTest {
         )
 
     private fun service(port: ChatModelPort): ChatCompletionService =
-        ChatCompletionService({ DEPLOYMENT.copy(model = it) }, port, UsageEstimator(), TestTimeSource(), metered.meter)
+        ChatCompletionService(
+            { DEPLOYMENT.copy(model = it) },
+            port,
+            UsageEstimator(),
+            TestTimeSource(),
+            metered.meter,
+            cached.cache,
+        )
 
     @Test
     fun `the resolved deployment, the request and its ID reach the port`() =
@@ -272,6 +286,83 @@ class ChatCompletionServiceTest {
             }
 
             assertEquals(CallOutcome.ANSWERED, metered.sink.only().outcome)
+        }
+
+    @Test
+    fun `a stored reply answers with no provider call, no event and no chat span`() =
+        runTest {
+            cached.lifetime(CacheTtl(60))
+            val port = RecordingPort { ProviderResult.Completed(COMPLETION, PROVIDER_USAGE) }
+
+            val first = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) as ChatOutcome.Answered
+            assertEquals(CacheStatus.MISS, first.cache)
+            assertEquals(1, metered.sink.events.size)
+            cached.writeOffered()
+            val second = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) as ChatOutcome.Replayed
+
+            assertEquals(COMPLETION, second.reply.completion)
+            assertEquals(PROVIDER_USAGE, second.reply.usage)
+            assertEquals(DEPLOYMENT, second.reply.deployment)
+            assertEquals(1, port.calls.size)
+            assertEquals(1, metered.sink.events.size)
+            assertEquals(
+                listOf(Stage.CacheLookup, Stage.Chat(DEPLOYMENT, stream = false), Stage.CacheLookup),
+                trace.spans.map { it.stage },
+            )
+            val outcomes = trace.spans.map { it.ends.single() }.mapNotNull { it.cache?.outcome }
+            assertEquals(listOf(CacheOutcome.MISS, CacheOutcome.HIT), outcomes)
+        }
+
+    @Test
+    fun `the client's directives reach the cache, and a bypass is told`() =
+        runTest {
+            cached.lifetime(CacheTtl(60))
+            val port = RecordingPort { ProviderResult.Completed(COMPLETION, PROVIDER_USAGE) }
+            val directives = CacheDirectives(maxAge = Duration.ZERO, ttl = CacheTtl(5))
+
+            val outcome = service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace, directives)
+
+            assertEquals(CacheStatus.BYPASS, (outcome as ChatOutcome.Answered).cache)
+            assertEquals(0, cached.port.finds)
+            assertEquals(
+                CacheTtl(5),
+                cached.writes.offered
+                    .single()
+                    .ttl,
+            )
+        }
+
+    @Test
+    fun `an estimate and a failure are not offered to the cache`() =
+        runTest {
+            cached.lifetime(CacheTtl(60))
+            service(RecordingPort { ProviderResult.Completed(COMPLETION, null) })
+                .complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+            service(RecordingPort { ProviderResult.Failed(ProviderFailure.UpstreamTimeout) })
+                .complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace)
+
+            assertEquals(2, cached.port.finds)
+            assertTrue(cached.writes.offered.isEmpty())
+        }
+
+    @Test
+    fun `a caller that leaves during the lookup calls no provider`() =
+        runTest {
+            cached.lifetime(CacheTtl(60))
+            cached.port.beforeRead = { awaitCancellation() }
+            val port = RecordingPort { ProviderResult.Completed(COMPLETION, PROVIDER_USAGE) }
+
+            val call =
+                async(
+                    start = CoroutineStart.UNDISPATCHED,
+                ) { service(port).complete(REQUEST_ID, TestKeys.TEAM_ID, REQUEST, trace) }
+            assertEquals(1, cached.port.finds)
+            call.cancel()
+
+            assertThrows<CancellationException> { call.await() }
+            assertTrue(port.calls.isEmpty())
+            assertTrue(metered.sink.events.isEmpty())
+            assertEquals(Ending.Cancelled, trace.onlyResult().ending)
         }
 
     private companion object {

@@ -55,7 +55,7 @@ class RedisAuthenticationIntegrationTest {
         holds: Boolean,
     ) {
         val uri = "redis://${container.host}:${container.getMappedPort(REDIS_PORT)}"
-        RedisConnection(RedisSettings(uri, username, password, TestRedis.PATIENT)).use { connection ->
+        RedisConnection.ofText(RedisSettings(uri, username, password, TestRedis.PATIENT)).use { connection ->
             val limiter = RedisRateLimiter(connection, TestRedis.PATIENT)
             runBlocking {
                 assertEquals(holds, limiter.warmUp())

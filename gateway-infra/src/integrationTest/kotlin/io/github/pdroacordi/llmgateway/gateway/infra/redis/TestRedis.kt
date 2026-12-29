@@ -20,7 +20,13 @@ internal object TestRedis {
     fun connection(
         uri: String = SharedRedis.uri,
         connectTimeout: Duration = PATIENT,
-    ): RedisConnection = RedisConnection(RedisSettings(uri, null, null, connectTimeout))
+    ): RedisConnection<String> = RedisConnection.ofText(RedisSettings(uri, null, null, connectTimeout))
 
-    fun opened(uri: String = SharedRedis.uri): RedisConnection = connection(uri).also { runBlocking { it.open() } }
+    fun bytes(
+        uri: String = SharedRedis.uri,
+        connectTimeout: Duration = PATIENT,
+    ): RedisConnection<ByteArray> = RedisConnection.ofBytes(RedisSettings(uri, null, null, connectTimeout))
+
+    fun opened(uri: String = SharedRedis.uri): RedisConnection<String> =
+        connection(uri).also { runBlocking { it.open() } }
 }

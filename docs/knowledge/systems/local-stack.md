@@ -4,9 +4,9 @@ type: system
 title: Local stack and test fixtures: seven dev services in deploy/compose.yaml on loopback ports, and lazily started Testcontainers singletons in test-support
 status: active
 tags: [docker, compose, testcontainers, postgres, redis, redpanda, otel, jaeger, prometheus, grafana, testing]
-related: [patterns/singleton-test-containers-mirroring-compose-images, patterns/architecture-rule-with-violating-fixture, systems/mock-provider, systems/observability, systems/rate-limiting, bugs/grafana-anonymous-admin-reachable-through-dns-rebinding, gotchas/grafana-serves-any-host-header-unless-enforce-domain, gotchas/jaeger-2-22-legacy-search-api-404-breaks-grafana-health, gotchas/postgres-18-pg-isready-socket-ready-during-init-server, gotchas/docker-desktop-publishes-ports-held-by-windows-processes, gotchas/bash-xtrace-pollutes-captured-stderr, runs/2026-11-03-smoke-local-stack, gotchas/gradle-configuration-cache-rejects-script-object-in-lambda, gotchas/git-bash-grep-ignore-case-fixed-strings-aborts, gotchas/konsist-paths-and-module-names-use-platform-separator]
+related: [patterns/singleton-test-containers-mirroring-compose-images, patterns/architecture-rule-with-violating-fixture, systems/mock-provider, systems/observability, systems/rate-limiting, systems/caching, bugs/grafana-anonymous-admin-reachable-through-dns-rebinding, gotchas/grafana-serves-any-host-header-unless-enforce-domain, gotchas/jaeger-2-22-legacy-search-api-404-breaks-grafana-health, gotchas/postgres-18-pg-isready-socket-ready-during-init-server, gotchas/docker-desktop-publishes-ports-held-by-windows-processes, gotchas/bash-xtrace-pollutes-captured-stderr, runs/2026-11-03-smoke-local-stack, gotchas/gradle-configuration-cache-rejects-script-object-in-lambda, gotchas/git-bash-grep-ignore-case-fixed-strings-aborts, gotchas/konsist-paths-and-module-names-use-platform-separator]
 created: 2026-11-03
-updated: 2026-12-28
+updated: 2026-12-29
 source_files:
   - deploy/compose.yaml
   - deploy/.env.example
@@ -47,7 +47,7 @@ Reserved for later: compose profiles `apps` (OPS-03) and `mock` (OPS-01). Servic
 | Service | Image | Host port (default) | Healthcheck | Volume | Memory |
 |---|---|---|---|---|---|
 | postgres | `postgres:18.6-trixie` | 5440 | `pg_isready -h 127.0.0.1` (TCP: not ready during the entrypoint's init) | `postgres-data:/var/lib/postgresql` | 512m |
-| redis | `redis:8.10.3-trixie` | 6390 | `redis-cli ping` | none (`--save ""`, `--appendonly no`) | 512m |
+| redis | `redis:8.10.3-trixie` | 6390 | `redis-cli ping` | none (`--save ""`, `--appendonly no`) | 512m, of which `--maxmemory 384mb` for data |
 | redpanda | `docker.redpanda.com/redpandadata/redpanda:v26.2.6` | 19092 | `rpk cluster health` | `redpanda-data` | 1536m |
 | otel-collector | `otel/opentelemetry-collector:0.164.0` | 4317, 4318 | none (`scratch` image) | none | 256m |
 | jaeger | `jaegertracing/jaeger:2.22.0` | 16686 | none | none (memory store, 100 000 traces) | 1g |
@@ -68,13 +68,15 @@ Redpanda advertises `external://127.0.0.1:${LLMGW_KAFKA_PORT}` so a host client 
 
 **First consumer.** `gateway-app` needs compose Postgres to start, in `local` too (`docker compose -f deploy/compose.yaml up -d --wait postgres`): Flyway runs the migrations over JDBC at startup, and R2DBC serves requests and writes the usage ledger ([auth-and-teams](auth-and-teams.md), [cost](cost.md)). It reads `LLMGW_POSTGRES_HOST`, `_PORT`, `_DB`, `_USER` and `_PASSWORD`, whose defaults are the compose values; only the password needs `local` for its default (ADR-GW-04-016). `src/test` runs with Flyway off and a closed-port R2DBC URL, so it cannot touch this stack.
 
-**First consumer of Redis.** `gateway-app` keeps rate-limit buckets in Redis and does not need it: with Redis down it starts, serves and enforces no limits ([rate-limiting](rate-limiting.md)). It connects to `redis://${LLMGW_REDIS_HOST:127.0.0.1}:${LLMGW_REDIS_PORT:6390}`, in every profile. It does not read `deploy/.env`, so a worktree that moves the port exports `LLMGW_REDIS_PORT` too. A bucket expires within about 6 minutes, and a restart of the service empties them, because nothing is on disk. No `maxmemory` is set; CACHE-01 decides it (ADR-008).
+**First consumer of Redis.** `gateway-app` keeps rate-limit buckets and cached replies in Redis, over two connections, and does not need it: with Redis down it starts, serves, enforces no limits and caches nothing ([rate-limiting](rate-limiting.md), [caching](caching.md)). It connects to `redis://${LLMGW_REDIS_HOST:127.0.0.1}:${LLMGW_REDIS_PORT:6390}`, in every profile. It does not read `deploy/.env`, so a worktree that moves the port exports `LLMGW_REDIS_PORT` too. A bucket expires within about 6 minutes and a cached reply within 24 hours, and a restart of the service empties both, because nothing is on disk. At 384 MB `allkeys-lru` evicts, so a full cache never makes Redis refuse the limiter's writes (ADR-008). A container created before CACHE-01 has no limit until `up -d` recreates it; `tools/smoke/cache.sh` checks both settings.
 
 **First trace producer.** In the `local` profile `gateway-app` POSTs spans to the collector at `http://127.0.0.1:${LLMGW_OTLP_HTTP_PORT:4318}/v1/traces`, as service `gateway-app` (OBS-01). It does not read `deploy/.env`, so a worktree that moves the port exports the variable too. With no collector the gateway still starts and serves, with one WARN ([observability](observability.md)). `tools/smoke/tracing.sh` checks the path to Jaeger.
 
 **Reading the ledger.** `tools/smoke/ledger.sh` reads `usage_ledger` with `psql` in the compose container, `SELECT` only. Queries for an operator are in [cost](cost.md).
 
 **Rate limits by hand.** `tools/smoke/ratelimit.sh` reads buckets with `redis-cli` in the compose container and deletes one of its own; `REDIS_FAULT=1` stops, starts, pauses and unpauses the service and leaves it running.
+
+**Cached replies by hand.** `redis-cli --scan --pattern 'llmgw:cache:*:{<team id>}:*'` in the compose container lists a team's entries. `tools/smoke/cache.sh` reads them, corrupts one of its own, and has the same `REDIS_FAULT=1`.
 
 **Consumer wiring** (`llmgw.integration-test`). A module adds `integrationTestImplementation(project(":test-support"))`; its `testDependsOn` in `Modules.kt` must list `test-support` (gateway-providers, gateway-infra, gateway-app, agent-app and cli do; core modules, mock-provider, evals and architecture-tests do not). For the mock image it adds `mockProvider(project(":mock-provider"))`: the convention resolves `mockProviderJar` (attribute `Category` = `mock-provider-boot-jar`, the variant `mock-provider` publishes), declares the jar and `mock-provider/Dockerfile` as inputs of `integrationTest`, and passes `-DmockProvider.jar=` and `-DmockProvider.dockerfile=`. A module without the dependency gets neither.
 

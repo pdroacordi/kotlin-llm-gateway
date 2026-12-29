@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.team
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.RequestsPerMinute
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import io.github.pdroacordi.llmgateway.gateway.core.team.TestKeys.TEAM_ID
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.uuid.Uuid
@@ -29,6 +31,21 @@ class TeamSettingsBookTest {
 
             assertEquals(LIMITS, book.limits(TEAM_ID))
             assertEquals(TeamLimits.NONE, book.limits(TeamId(Uuid.fromLongs(9, 9))))
+        }
+
+    @Test
+    fun `a cache lifetime holds from the refresh that reads it to the one that finds it gone`() =
+        runTest {
+            store.setCacheTtl(TEAM_ID, CacheTtl(60))
+            assertNull(book.cacheTtl(TEAM_ID))
+
+            book.refresh()
+            assertEquals(CacheTtl(60), book.cacheTtl(TEAM_ID))
+            assertNull(book.cacheTtl(TeamId(Uuid.fromLongs(9, 9))))
+
+            store.setCacheTtl(TEAM_ID, null)
+            book.refresh()
+            assertNull(book.cacheTtl(TEAM_ID))
         }
 
     @Test

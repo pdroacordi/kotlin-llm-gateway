@@ -26,6 +26,7 @@ class LimitedTeams(
         path: String,
         body: String = "",
         authorization: String? = null,
+        headers: List<Pair<String, String>> = emptyList(),
     ): HttpResponse<String> {
         val request =
             HttpRequest
@@ -33,6 +34,7 @@ class LimitedTeams(
                 .header("Content-Type", "application/json")
                 .method(method, HttpRequest.BodyPublishers.ofString(body))
         authorization?.let { request.header("Authorization", it) }
+        headers.forEach { (name, value) -> request.header(name, value) }
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
     }
 
@@ -66,10 +68,19 @@ class LimitedTeams(
         admin("PUT", "/$team/limits", """{"requests_per_minute":$requests,"tokens_per_minute":$tokens}""")
     }
 
+    /** Turns the team's response cache on for [ttl] seconds; null: off. */
+    fun cache(
+        team: String,
+        ttl: Int?,
+    ) {
+        admin("PUT", "/$team/cache", """{"ttl_seconds":$ttl}""")
+    }
+
     fun chat(
         key: String,
         body: String = CHAT,
-    ): HttpResponse<String> = send("POST", CHAT_PATH, body, "Bearer $key")
+        headers: List<Pair<String, String>> = emptyList(),
+    ): HttpResponse<String> = send("POST", CHAT_PATH, body, "Bearer $key", headers)
 
     companion object {
         const val CHAT_PATH = "/v1/chat/completions"

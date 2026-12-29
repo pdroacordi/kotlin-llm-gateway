@@ -4,6 +4,7 @@ import io.github.pdroacordi.llmgateway.gateway.app.chat.FakeChatModelPort
 import io.github.pdroacordi.llmgateway.gateway.app.embedding.FakeEmbeddingModelPort
 import io.github.pdroacordi.llmgateway.gateway.app.ratelimit.LimitedTeams
 import io.github.pdroacordi.llmgateway.gateway.app.request.GatewayHeaders
+import io.github.pdroacordi.llmgateway.gateway.core.cache.InMemoryResponseCache
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderStreamEvent
 import io.github.pdroacordi.llmgateway.gateway.core.cost.InMemoryUsageLedger
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.InMemoryRateLimiter
@@ -202,6 +203,40 @@ class BlockHoundIntegrationTest(
         assertEquals(setOf(200, 429), statuses.toSet())
     }
 
+    // The fake hops threads on a read as the Redis adapter does, so what follows a lookup runs where it would.
+    @Test
+    fun `2000 chats of a team with the cache on pass BlockHound, half of them hits`(
+        @Autowired cache: InMemoryResponseCache,
+    ) {
+        val teams = LimitedTeams(port)
+        val team = teams.team()
+        teams.cache(team.id, 3600)
+        cache.beforeRead = { Mono.delay(Duration.ofMillis(1)).awaitSingle() }
+        val answers =
+            Flux
+                .range(0, REQUESTS / 2)
+                .flatMap(
+                    { number ->
+                        chat("Bearer ${team.key}", "Hi $number").flatMapMany { first ->
+                            // Until it is stored, which a reply does not wait for.
+                            val again =
+                                Mono
+                                    .delay(Duration.ofMillis(200))
+                                    .flatMap { chat("Bearer ${team.key}", "Hi $number") }
+                            Flux.just(first).concatWith(again)
+                        }
+                    },
+                    CONCURRENCY,
+                ).collectList()
+                .block(BLOCK_LIMIT)
+                .orEmpty()
+        cache.beforeRead = {}
+
+        assertEquals(setOf(200), answers.map { it.statusCode.value() }.toSet())
+        val outcomes = answers.groupingBy { it.headers.getFirst(GatewayHeaders.CACHE) }.eachCount()
+        assertEquals(mapOf("miss" to REQUESTS / 2, "hit" to REQUESTS / 2), outcomes)
+    }
+
     @Test
     fun `2000 embedding calls over real sockets at concurrency 32 pass BlockHound, from the first request on`() {
         val statuses =
@@ -312,13 +347,16 @@ class BlockHoundIntegrationTest(
         assertTrue(thread != null && Schedulers.isNonBlockingThread(thread)) { thread?.name.orEmpty() }
     }
 
-    private fun chat(authorization: String = TestKeys.BEARER): Mono<ResponseEntity<Void>> =
+    private fun chat(
+        authorization: String = TestKeys.BEARER,
+        text: String = "Hi",
+    ): Mono<ResponseEntity<Void>> =
         client
             .post()
             .uri("/v1/chat/completions")
             .headers { it.set("Authorization", authorization) }
             .contentType(MediaType.APPLICATION_JSON)
-            .bodyValue("""{"model":"mock-chat","messages":[{"role":"user","content":"Hi"}],"temperature":0.7}""")
+            .bodyValue("""{"model":"mock-chat","messages":[{"role":"user","content":"$text"}],"temperature":0.7}""")
             .exchangeToMono { it.toBodilessEntity() }
 
     private fun embed(): Mono<ResponseEntity<Void>> =

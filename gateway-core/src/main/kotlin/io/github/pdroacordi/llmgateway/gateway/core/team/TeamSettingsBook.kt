@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.team
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,6 +20,9 @@ class TeamSettingsBook(
 
     /** What is stored, without the gateway's defaults. */
     fun limits(team: TeamId): TeamLimits = settings[team]?.limits ?: TeamLimits.NONE
+
+    /** Null: the response cache is off for the team. */
+    fun cacheTtl(team: TeamId): CacheTtl? = settings[team]?.cacheTtl
 
     /** False on an outage. */
     suspend fun refresh(): Boolean =

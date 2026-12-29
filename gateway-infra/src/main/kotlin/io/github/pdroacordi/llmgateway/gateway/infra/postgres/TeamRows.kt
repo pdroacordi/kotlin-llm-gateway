@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.infra.postgres
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.RequestsPerMinute
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TokensPerMinute
@@ -17,7 +18,8 @@ import java.util.UUID
 import kotlin.uuid.Uuid
 import kotlin.uuid.toKotlinUuid
 
-// Between the domain types and the rows of V1__teams_and_keys.sql and V4__team_rate_limits.sql.
+// Between the domain types and the rows of V1__teams_and_keys.sql, V4__team_rate_limits.sql and
+// V5__team_response_cache.sql.
 
 internal fun KeyDigest.bytes(): ByteArray = HexFormat.of().parseHex(hex)
 
@@ -25,13 +27,16 @@ internal fun Readable.digest(): KeyDigest =
     KeyDigest(HexFormat.of().formatHex(required("digest", ByteArray::class.java)))
 
 internal fun Readable.team(): Team =
-    Team(TeamId(uuid("id")), name(), required("created_at", Instant::class.java), limits())
+    Team(TeamId(uuid("id")), name(), required("created_at", Instant::class.java), limits(), cacheTtl())
 
 internal fun Readable.limits(): TeamLimits =
     TeamLimits(
         get("requests_per_minute", Int::class.javaObjectType)?.let { RequestsPerMinute(it) },
         get("tokens_per_minute", Long::class.javaObjectType)?.let { TokensPerMinute(it) },
     )
+
+internal fun Readable.cacheTtl(): CacheTtl? =
+    get("response_cache_ttl_seconds", Int::class.javaObjectType)?.let { CacheTtl(it) }
 
 internal fun Readable.teamKey(): TeamKey =
     TeamKey(

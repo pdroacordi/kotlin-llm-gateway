@@ -11,6 +11,8 @@ import io.lettuce.core.SocketOptions
 import io.lettuce.core.TimeoutOptions
 import io.lettuce.core.api.StatefulRedisConnection
 import io.lettuce.core.api.async.RedisAsyncCommands
+import io.lettuce.core.codec.ByteArrayCodec
+import io.lettuce.core.codec.RedisCodec
 import io.lettuce.core.codec.StringCodec
 import io.lettuce.core.resource.ClientResources
 import io.lettuce.core.resource.Delay
@@ -20,7 +22,9 @@ import kotlinx.coroutines.reactor.awaitSingle
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -37,11 +41,13 @@ class RedisSettings(
 
 /**
  * One connection, shared by every caller. While it is down a command fails at once, and no command is ever sent twice:
- * a repeated charge would count twice (RL-01 section 5).
+ * a repeated charge would count twice (RL-01 section 5). [V] is what a value is read as. The channel and its silence
+ * are this connection's alone, so each instance has a client of its own.
  */
-class RedisConnection(
+class RedisConnection<V> private constructor(
     settings: RedisSettings,
-    time: TimeSource = TimeSource.Monotonic,
+    private val codec: RedisCodec<String, V>,
+    time: TimeSource,
 ) : AutoCloseable {
     private val silence = SilenceWatch(time, MAX_SILENCE)
 
@@ -67,7 +73,7 @@ class RedisConnection(
     private val client = RedisClient.create(resources).also { it.options = options(settings) }
 
     @Volatile
-    private var opening: CompletableFuture<StatefulRedisConnection<String, String>>? = null
+    private var opening: CompletableFuture<StatefulRedisConnection<String, V>>? = null
 
     /**
      * Throws when there is no connection within the connect timeout. Lettuce reconnects by itself only after a first
@@ -84,28 +90,48 @@ class RedisConnection(
     }
 
     @Synchronized
-    private fun attempt(): CompletableFuture<StatefulRedisConnection<String, String>> {
+    private fun attempt(): CompletableFuture<StatefulRedisConnection<String, V>> {
         val current = opening
         if (current != null && !current.isCompletedExceptionally) return current
-        val next = client.connectAsync(StringCodec.UTF8, address).toCompletableFuture()
+        val next = client.connectAsync(codec, address).toCompletableFuture()
         opening = next
         return next
     }
 
-    /** Throws while there has been no first connection. */
-    internal fun commands(): RedisAsyncCommands<String, String> {
+    /** Sent on subscription, which fails while there has been no first connection. */
+    internal fun <T : Any> send(command: (RedisAsyncCommands<String, V>) -> CompletionStage<T>): Mono<Outcome<T>> =
+        // Nothing cancels the command: its late answer tells a slow Redis from one that vanished.
+        Mono.fromFuture(
+            { Outcome.of(command(commands())).whenComplete { outcome, _ -> if (outcome.isAnswer) silence.heard() } },
+            true,
+        )
+
+    /**
+     * Throws when Redis does not answer [sent] within [timeout]; its commands may then have been applied. The deadline
+     * is Reactor's, because `withTimeout` resumes where BlockHound does not look
+     * (docs/knowledge/bugs/team-store-timeout-resumes-on-default-executor.md).
+     */
+    internal suspend fun <T : Any> answer(
+        sent: Mono<Outcome<T>>,
+        timeout: Duration,
+    ): Outcome<T> =
+        sent
+            .timeout(timeout.toJavaDuration())
+            .doOnError(TimeoutException::class.java) { timedOut() }
+            // Off the one thread that reads Redis, which would otherwise write every reply that follows.
+            .publishOn(Schedulers.parallel())
+            .awaitSingle()
+
+    private fun commands(): RedisAsyncCommands<String, V> {
         val opened = opening?.takeIf { it.isDone && !it.isCompletedExceptionally }?.join()
         return opened?.async() ?: throw RedisException("Not connected yet")
     }
 
-    /** Redis answered, in time or not. */
-    internal fun heard() = silence.heard()
-
     /**
-     * A command got no answer in time. After [MAX_SILENCE] of that the connection is closed, without waiting, and
+     * After [MAX_SILENCE] of no answer the connection is closed, without waiting, and
      * Lettuce opens a new one (docs/knowledge/bugs/redis-peer-that-vanishes-is-not-noticed-under-traffic.md).
      */
-    internal fun timedOut() {
+    private fun timedOut() {
         if (silence.timedOut()) channel?.close()
     }
 
@@ -117,20 +143,31 @@ class RedisConnection(
             .await(CLOSE_TIMEOUT.inWholeMilliseconds, UNIT)
     }
 
-    private companion object {
-        /** Lettuce's minimum; one connection uses one of them. */
-        const val THREADS = 2
-        const val REQUEST_QUEUE_SIZE = 10_000
-        const val KEEP_ALIVE_PROBES = 3
-        val MAX_SILENCE = 5.seconds
-        val KEEP_ALIVE_IDLE = 5.seconds
-        val KEEP_ALIVE_INTERVAL = 1.seconds
-        val MIN_RECONNECT_DELAY = 50.milliseconds
-        val MAX_RECONNECT_DELAY = 1.seconds
-        val CLOSE_TIMEOUT = 1.seconds
-        val UNIT = TimeUnit.MILLISECONDS
+    companion object {
+        fun ofText(
+            settings: RedisSettings,
+            time: TimeSource = TimeSource.Monotonic,
+        ): RedisConnection<String> = RedisConnection(settings, StringCodec.UTF8, time)
 
-        fun address(settings: RedisSettings): RedisURI =
+        fun ofBytes(
+            settings: RedisSettings,
+            time: TimeSource = TimeSource.Monotonic,
+        ): RedisConnection<ByteArray> =
+            RedisConnection(settings, RedisCodec.of(StringCodec.UTF8, ByteArrayCodec.INSTANCE), time)
+
+        /** Lettuce's minimum; one connection uses one of them. */
+        private const val THREADS = 2
+        private const val REQUEST_QUEUE_SIZE = 10_000
+        private const val KEEP_ALIVE_PROBES = 3
+        private val MAX_SILENCE = 5.seconds
+        private val KEEP_ALIVE_IDLE = 5.seconds
+        private val KEEP_ALIVE_INTERVAL = 1.seconds
+        private val MIN_RECONNECT_DELAY = 50.milliseconds
+        private val MAX_RECONNECT_DELAY = 1.seconds
+        private val CLOSE_TIMEOUT = 1.seconds
+        private val UNIT = TimeUnit.MILLISECONDS
+
+        private fun address(settings: RedisSettings): RedisURI =
             RedisURI.create(settings.uri).apply {
                 // Bounds the handshake, on a reconnect too. Commands have their caller's deadline.
                 timeout = settings.connectTimeout.toJavaDuration()
@@ -139,7 +176,7 @@ class RedisConnection(
                 }
             }
 
-        fun options(settings: RedisSettings): ClientOptions =
+        private fun options(settings: RedisSettings): ClientOptions =
             ClientOptions
                 .builder()
                 // The default queues commands while disconnected: callers would wait, and charges be sent later.

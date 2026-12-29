@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.trace
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheFinding
 import io.github.pdroacordi.llmgateway.gateway.core.chat.FinishReason
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ModelName
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Usage
@@ -15,6 +16,8 @@ data class StageResult(
     val generation: Generation? = null,
     /** Of [Stage.RateLimit]. */
     val admission: Admission? = null,
+    /** Of [Stage.CacheLookup]. */
+    val cache: CacheFinding? = null,
 )
 
 sealed interface Ending {

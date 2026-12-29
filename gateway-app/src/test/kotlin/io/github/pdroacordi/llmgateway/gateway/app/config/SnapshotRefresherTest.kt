@@ -47,7 +47,7 @@ class SnapshotRefresherTest {
             var answer: () -> Boolean = { false }
             val refresher =
                 SnapshotRefresher(
-                    Snapshot("Team settings", "changed limits") { answer() },
+                    Snapshot("Team settings", "changed settings") { answer() },
                     30.seconds,
                     10.seconds,
                     StandardTestDispatcher(testScheduler),
@@ -65,7 +65,7 @@ class SnapshotRefresherTest {
 
             assertEquals(
                 listOf(
-                    "Team settings not refreshed: changed limits can be missing until it recovers",
+                    "Team settings not refreshed: changed settings can be missing until it recovers",
                     "Team settings refreshed again",
                     "Team settings refresh failed; the last one stays",
                 ),

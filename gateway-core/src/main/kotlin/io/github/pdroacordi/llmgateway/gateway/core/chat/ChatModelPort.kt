@@ -14,10 +14,14 @@ data class ChatCall(
 )
 
 sealed interface ProviderResult {
-    /** [usage] is null when the provider omitted it. */
+    /**
+     * [usage] is null when the provider omitted it. [endKnown] is false when the adapter gave the client a finish
+     * reason for one it did not know or did not get, so the answer may be cut.
+     */
     data class Completed(
         val completion: ChatCompletion,
         val usage: Usage?,
+        val endKnown: Boolean = true,
     ) : ProviderResult
 
     data class Failed(

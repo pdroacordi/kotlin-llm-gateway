@@ -17,6 +17,12 @@ object GatewayHeaders {
     /** Extension: USD, exact, for a non-stream 200. Absent when no cost is known, which never means free. */
     const val COST_USD = "x-gateway-cost-usd"
 
+    /** Extension: `hit`, `miss` or `bypass`, on a 200 to a non-stream chat of a team with the cache on. */
+    const val CACHE = "x-gateway-cache"
+
+    /** Extension, of the request: the seconds this reply may be stored for (ADR-CACHE-01-004). */
+    const val CACHE_TTL = "x-gateway-cache-ttl"
+
     // OpenAI's names (RL-01 section 4). Absent means that nothing is known, never that there is no limit.
     const val LIMIT_REQUESTS = "x-ratelimit-limit-requests"
     const val REMAINING_REQUESTS = "x-ratelimit-remaining-requests"

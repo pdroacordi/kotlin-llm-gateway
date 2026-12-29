@@ -52,6 +52,7 @@ object ErrorCodes {
     const val TEAM_STORE_UNAVAILABLE = "team_store_unavailable"
     const val PRICE_STORE_UNAVAILABLE = "price_store_unavailable"
     const val USAGE_LEDGER_UNAVAILABLE = "usage_ledger_unavailable"
+    const val RESPONSE_CACHE_UNAVAILABLE = "response_cache_unavailable"
     const val TEAM_NOT_FOUND = "team_not_found"
     const val KEY_NOT_FOUND = "key_not_found"
     const val TEAM_NAME_TAKEN = "team_name_taken"
@@ -145,6 +146,12 @@ private val USAGE_LEDGER_UNAVAILABLE =
         "The gateway cannot reach its usage ledger.",
         ErrorCodes.USAGE_LEDGER_UNAVAILABLE,
     )
+private val RESPONSE_CACHE_UNAVAILABLE =
+    ServerFailureRow(
+        HttpStatuses.SERVICE_UNAVAILABLE,
+        "The gateway cannot reach its response cache.",
+        ErrorCodes.RESPONSE_CACHE_UNAVAILABLE,
+    )
 private val OVERLOADED =
     ServerFailureRow(
         HttpStatuses.SERVICE_UNAVAILABLE,
@@ -159,8 +166,8 @@ private val UNREADABLE =
     )
 
 /**
- * The section 4 tables of FND-04, GW-01, GW-04, GW-05, COST-01, COST-02 and RL-01. Exhaustive, so a new variant does
- * not compile without its row.
+ * The section 4 tables of FND-04, GW-01, GW-04, GW-05, COST-01, COST-02, RL-01 and CACHE-01. Exhaustive, so a new
+ * variant does not compile without its row.
  */
 fun GatewayError.toReply(requestId: RequestId): ErrorReply =
     when (this) {
@@ -225,8 +232,8 @@ fun GatewayError.toReply(requestId: RequestId): ErrorReply =
             teamStoreReply(this, requestId)
         }
 
-        is CostStoreFailure -> {
-            costStoreRow(this).reply(requestId)
+        is StoreOutage -> {
+            outageRow(this).reply(requestId)
         }
 
         is ProviderFailure -> {
@@ -259,10 +266,11 @@ private fun rateLimitedReply(refusal: GatewayError.RateLimited): ErrorReply {
     )
 }
 
-private fun costStoreRow(failure: CostStoreFailure): ServerFailureRow =
+private fun outageRow(failure: StoreOutage): ServerFailureRow =
     when (failure) {
         PriceStoreUnavailable -> PRICE_STORE_UNAVAILABLE
         UsageLedgerUnavailable -> USAGE_LEDGER_UNAVAILABLE
+        ResponseCacheUnavailable -> RESPONSE_CACHE_UNAVAILABLE
     }
 
 private fun providerReply(

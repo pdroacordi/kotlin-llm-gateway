@@ -13,12 +13,6 @@ import java.sql.SQLException
 import kotlin.uuid.Uuid
 
 class V4MigrationIntegrationTest {
-    // The next migration extends this set.
-    @Test
-    fun `the applied versions are 1 to 4`() {
-        assertEquals(setOf("1", "2", "3", "4"), strings("SELECT version FROM flyway_schema_history").toSet())
-    }
-
     @Test
     fun `a team from before has no limits`() {
         val stored = "SELECT concat_ws(',', requests_per_minute, tokens_per_minute) FROM teams WHERE name = 'before'"

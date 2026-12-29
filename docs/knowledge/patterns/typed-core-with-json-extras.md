@@ -4,9 +4,9 @@ type: pattern
 title: Typed fields for what the gateway reads, neutral JSON extras for the rest, so an evolving wire shape passes through a plain-Kotlin core
 status: active
 tags: [openai-compat, domain-model, json, hexagonal, pass-through]
-related: [patterns/upstream-bytes-then-pure-classification, patterns/member-policy-table-for-a-foreign-provider, systems/provider-adapters]
+related: [patterns/upstream-bytes-then-pure-classification, patterns/member-policy-table-for-a-foreign-provider, patterns/cache-key-from-what-is-sent, systems/provider-adapters, systems/caching]
 created: 2026-11-03
-updated: 2026-11-05
+updated: 2026-12-29
 source_files:
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/json/JsonValue.kt
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/chat/ChatRequest.kt
@@ -50,3 +50,7 @@ Promotion happens when `gateway-core` or the app must read a member. An adapter 
 ## Revision (2026-11-05)
 
 Core may measure a member in `extras` without promoting it, if it never branches on the value: `UsageEstimator` counts the characters of `tool_calls`. Promotion stays the rule for a member core or the app acts on. Decided in GW-06, ADR-GW-06-003; [ADR-018](../../DECISIONS.md#adr-018) carries the same Revision.
+
+## Revision (2026-12-29)
+
+Core may also ask whether a member in `extras` is present and not `null`, without reading its value. The response cache does so for a reply's `refusal`, and by name alone for `web_search_options`. Its key covers all of `extras` but four names, so promoting a member takes it out of the key until `CacheKeys` handles the new field; `CacheKeyCoverageTest` fails until then ([pattern](cache-key-from-what-is-sent.md)). [ADR-018](../../DECISIONS.md#adr-018) carries the rule as its Revision of 2026-12-28.

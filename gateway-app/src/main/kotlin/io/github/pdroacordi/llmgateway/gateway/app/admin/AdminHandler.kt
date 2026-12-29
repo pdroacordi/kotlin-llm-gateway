@@ -1,6 +1,7 @@
 package io.github.pdroacordi.llmgateway.gateway.app.admin
 
 import io.github.pdroacordi.llmgateway.gateway.app.web.readJsonObject
+import io.github.pdroacordi.llmgateway.gateway.core.cache.ResponseCachePort
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
 import io.github.pdroacordi.llmgateway.gateway.core.team.TeamAdminService
 import io.github.pdroacordi.llmgateway.gateway.providers.json.exactTreeReader
@@ -10,9 +11,10 @@ import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import tools.jackson.databind.json.JsonMapper
 
-/** The team and key routes of `/admin/v1`. Authentication is `AuthWebFilter`'s; the audit lines hold IDs only. */
+/** The team, key and cache routes of `/admin/v1`. `AuthWebFilter` authenticates; the audit lines hold IDs only. */
 class AdminHandler(
     private val service: TeamAdminService,
+    private val cache: ResponseCachePort,
     mapper: JsonMapper,
 ) {
     private val trees = mapper.exactTreeReader()
@@ -36,6 +38,21 @@ class AdminHandler(
         val (requests, tokens) = team.limits
         log.info("Team limits set: team={} requests={} tokens={}", id, requests?.value, tokens?.value)
         return writer.ok(writer.team(team))
+    }
+
+    suspend fun setCache(request: ServerRequest): ServerResponse {
+        val id = AdminRequestReader.teamId(request)
+        val team = service.setCacheTtl(id, AdminRequestReader.cacheTtl(request.readJsonObject(trees))).orThrow()
+        log.info("Team cache set: team={} ttlSeconds={}", id, team.cacheTtl?.seconds)
+        return writer.ok(writer.team(team))
+    }
+
+    /** Reads no team, so a team's data can be deleted while Postgres is down. */
+    suspend fun deleteCacheEntries(request: ServerRequest): ServerResponse {
+        val id = AdminRequestReader.teamId(request)
+        val deleted = cache.deleteAll(id).orThrow()
+        log.info("Team cache entries deleted: team={} deleted={}", id, deleted)
+        return writer.ok(writer.deleted(deleted))
     }
 
     suspend fun createKey(request: ServerRequest): ServerResponse {

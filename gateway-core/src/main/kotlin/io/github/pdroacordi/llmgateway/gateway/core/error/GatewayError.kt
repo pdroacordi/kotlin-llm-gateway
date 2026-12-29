@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.error
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.LimitKind
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.RequestsPerMinute
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TokensPerMinute
@@ -123,6 +124,17 @@ sealed interface GatewayError {
                 )
             val requestsPerMinuteInvalid = perMinuteInvalid("requests_per_minute", RequestsPerMinute.MAX.toLong())
             val tokensPerMinuteInvalid = perMinuteInvalid("tokens_per_minute", TokensPerMinute.MAX)
+            val cacheTtlSecondsInvalid =
+                InvalidRequest(
+                    "'ttl_seconds' is required and must be null or an integer from 1 to ${CacheTtl.MAX_SECONDS}.",
+                    ErrorCodes.INVALID_REQUEST,
+                    "ttl_seconds",
+                )
+            val cacheTtlHeaderInvalid =
+                InvalidRequest(
+                    "The x-gateway-cache-ttl header must be one integer from 1 to ${CacheTtl.MAX_SECONDS}.",
+                    ErrorCodes.INVALID_REQUEST,
+                )
             val unknownMember =
                 InvalidRequest("The body has a member this endpoint does not accept.", ErrorCodes.INVALID_REQUEST)
             val limitInvalid =
@@ -267,11 +279,17 @@ sealed interface TeamStoreFailure : GatewayError {
     data object KeyNameTaken : TeamStoreFailure
 }
 
+/** A store other than the teams' is down, slow or out of connections. Each has one 503 row. */
+sealed interface StoreOutage : GatewayError
+
 /** A store of prices or of usage is down, slow or out of connections. */
-sealed interface CostStoreFailure : GatewayError
+sealed interface CostStoreFailure : StoreOutage
 
 /** The price store is down, slow or out of connections. */
 data object PriceStoreUnavailable : CostStoreFailure
 
 /** The usage ledger is down, slow or out of connections. No request waits on it, so no `/v1` reply has this. */
 data object UsageLedgerUnavailable : CostStoreFailure
+
+/** The operator's delete failed. A chat call goes on without the cache, so no `/v1` reply has this. */
+data object ResponseCacheUnavailable : StoreOutage

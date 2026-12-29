@@ -40,6 +40,10 @@ internal val LLMGW_CLIENT_DISCONNECTED: AttributeKey<Boolean> = booleanKey("llmg
 internal val LLMGW_AUTH_SCOPE: AttributeKey<String> = stringKey("llmgw.auth.scope")
 internal val LLMGW_RATE_LIMIT_OUTCOME: AttributeKey<String> = stringKey("llmgw.rate_limit.outcome")
 internal val LLMGW_RATE_LIMIT_KIND: AttributeKey<String> = stringKey("llmgw.rate_limit.kind")
+internal val LLMGW_CACHE_OUTCOME: AttributeKey<String> = stringKey("llmgw.cache.outcome")
+
+// Seconds.
+internal val LLMGW_CACHE_AGE: AttributeKey<Long> = longKey("llmgw.cache.age")
 internal val LLMGW_USAGE_ESTIMATED: AttributeKey<Boolean> = booleanKey("llmgw.usage.estimated")
 internal val LLMGW_DEPLOYMENT_ID: AttributeKey<String> = stringKey("llmgw.deployment.id")
 internal val LLMGW_CANCELLED: AttributeKey<Boolean> = booleanKey("llmgw.cancelled")

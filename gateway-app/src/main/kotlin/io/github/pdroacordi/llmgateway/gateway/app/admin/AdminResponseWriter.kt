@@ -12,7 +12,7 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 
-/** The shapes of GW-04 and RL-01 section 4. No digest ever; the plain key only through [createdKey]. */
+/** The shapes of GW-04, RL-01 and CACHE-01, section 4. No digest ever; the plain key only through [createdKey]. */
 internal class AdminResponseWriter(
     private val mapper: JsonMapper,
 ) {
@@ -45,7 +45,17 @@ internal class AdminResponseWriter(
                     .putObject("rate_limits")
                     .put(REQUESTS_PER_MINUTE, team.limits.requests?.value)
                     .put(TOKENS_PER_MINUTE, team.limits.tokens?.value)
+                val ttl = team.cacheTtl
+                if (ttl ==
+                    null
+                ) {
+                    it.putNull(RESPONSE_CACHE)
+                } else {
+                    it.putObject(RESPONSE_CACHE).put(TTL_SECONDS, ttl.seconds)
+                }
             }
+
+    fun deleted(entries: Long): ObjectNode = nodes.objectNode().put("deleted", entries)
 
     fun key(key: TeamKey): ObjectNode = keyHead(key).also { keyTail(it, key) }
 
@@ -72,11 +82,6 @@ internal class AdminResponseWriter(
             .putTime("revoked_at", key.revokedAt)
     }
 
-    private fun ObjectNode.putTime(
-        name: String,
-        time: Instant?,
-    ): ObjectNode = if (time == null) putNull(name) else put(name, time.toString())
-
     fun <T> list(
         page: Page<T>,
         id: (T) -> String,
@@ -89,9 +94,14 @@ internal class AdminResponseWriter(
             .putId("last_id", page.items.lastOrNull()?.let(id))
             .put("has_more", page.hasMore)
     }
-
-    private fun ObjectNode.putId(
-        name: String,
-        id: String?,
-    ): ObjectNode = if (id == null) putNull(name) else put(name, id)
 }
+
+private fun ObjectNode.putTime(
+    name: String,
+    time: Instant?,
+): ObjectNode = if (time == null) putNull(name) else put(name, time.toString())
+
+private fun ObjectNode.putId(
+    name: String,
+    id: String?,
+): ObjectNode = if (id == null) putNull(name) else put(name, id)

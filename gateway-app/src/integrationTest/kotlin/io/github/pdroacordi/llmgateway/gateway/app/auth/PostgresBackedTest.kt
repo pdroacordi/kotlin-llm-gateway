@@ -74,6 +74,35 @@ open class PostgresBackedTest : MockBackedTest() {
             .isOk
     }
 
+    /** Turns the team's response cache on for [ttl] seconds; null: off. */
+    protected fun setCache(
+        team: String,
+        ttl: Int?,
+    ) {
+        admin
+            .put()
+            .uri("/admin/v1/teams/$team/cache")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"ttl_seconds":$ttl}""".encodeToByteArray())
+            .exchange()
+            .expectStatus()
+            .isOk
+    }
+
+    protected fun deleteCacheEntries(team: String): Long {
+        val bytes =
+            admin
+                .delete()
+                .uri("/admin/v1/teams/$team/cache/entries")
+                .exchange()
+                .expectStatus()
+                .isOk
+                .expectBody(ByteArray::class.java)
+                .returnResult()
+                .responseBody
+        return mapper.readTree(checkNotNull(bytes)).get("deleted").longValue()
+    }
+
     protected fun revoke(key: JsonNode) {
         admin
             .post()

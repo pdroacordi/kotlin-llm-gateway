@@ -3,6 +3,7 @@ package io.github.pdroacordi.llmgateway.gateway.app.trace
 import io.github.pdroacordi.llmgateway.gateway.app.chat.FakeChatModelPort
 import io.github.pdroacordi.llmgateway.gateway.app.embedding.FakeEmbeddingModelPort
 import io.github.pdroacordi.llmgateway.gateway.app.ratelimit.LimitedTeams
+import io.github.pdroacordi.llmgateway.gateway.core.cache.InMemoryResponseCache
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderResult
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ProviderStreamEvent
 import io.github.pdroacordi.llmgateway.gateway.core.error.ProviderFailure
@@ -68,24 +69,18 @@ class TraceTreeTest(
                 .method(method, HttpRequest.BodyPublishers.ofString(body))
                 .build()
         val response = http.send(request, HttpResponse.BodyHandlers.ofString())
-        await().atMost(WAIT).until { tracing.spans.any { it.kind == SpanKind.SERVER } }
-        val (server, stages) = tracing.spans.partition { it.kind == SpanKind.SERVER }
-        val root = server.single()
+        val requestId = listOf(response.headers().firstValue("x-request-id").orElseThrow())
+
+        fun roots() = tracing.spans.filter { it.facts()["http.response.header.x-request-id"] == requestId }
+        // A server span can end after its response has arrived, so one of a setup request can still be on its way too.
+        await().atMost(WAIT).until { roots().isNotEmpty() }
+        val root = roots().single()
+        val stages = tracing.spans.filter { it.traceId == root.traceId && it.spanId != root.spanId }
+        assertEquals(SpanKind.SERVER, root.kind)
         assertEquals(response.statusCode().toLong(), root.facts()["http.response.status_code"])
-        assertEquals(
-            response
-                .headers()
-                .firstValue("x-request-id")
-                .stream()
-                .toList(),
-            root.facts()["http.response.header.x-request-id"],
-        )
         assertEquals(SpanId.getInvalid(), root.parentSpanId)
-        stages.forEach {
-            assertEquals(root.spanId, it.parentSpanId)
-            assertEquals(root.traceId, it.traceId)
-        }
-        return server + stages
+        stages.forEach { assertEquals(root.spanId, it.parentSpanId) }
+        return listOf(root) + stages
     }
 
     private fun SpanData.facts(): Map<String, Any> = attributes.asMap().mapKeys { it.key.key }
@@ -119,6 +114,27 @@ class TraceTreeTest(
     }
 
     @Test
+    fun `with the cache on, a miss has one span more, and a hit has it in place of the chat span`(
+        @Autowired cache: InMemoryResponseCache,
+    ) {
+        val teams = LimitedTeams(port)
+        val team = teams.team()
+        teams.cache(team.id, 60)
+        val body = """{"model":"mock-chat","messages":[$USER]}"""
+
+        val miss = spansOf("POST", CHAT, body, "Bearer ${team.key}")
+        await().atMost(WAIT).until { cache.keys.any { key -> key.team.toString() == team.id } }
+        val hit = spansOf("POST", CHAT, body, "Bearer ${team.key}")
+
+        assertEquals(listOf("POST $CHAT", "auth", "cache_lookup", "chat mock-chat"), miss.names())
+        assertEquals(mapOf("llmgw.cache.outcome" to "miss"), miss[2].facts())
+        assertEquals(listOf("POST $CHAT", "auth", "cache_lookup"), hit.names())
+        assertEquals(mapOf("llmgw.cache.outcome" to "hit", "llmgw.cache.age" to 0L), hit[2].facts())
+        assertEquals(SpanKind.INTERNAL, hit[2].kind)
+        assertTrue((miss + hit).all { it.status == StatusData.unset() })
+    }
+
+    @Test
     fun `a stream has the same spans, and the chat span lasts to its end and holds the time to first chunk`() {
         val spans = spansOf("POST", CHAT, STREAM)
 
@@ -133,7 +149,6 @@ class TraceTreeTest(
     fun `a stream that fails before commit is a 502 on both spans, one after commit is an error on a 200`() {
         chat.streamAnswer = { flowOf(ProviderStreamEvent.Failed(ProviderFailure.UpstreamError)) }
         val before = spansOf("POST", CHAT, STREAM)
-        tracing.reset()
         chat.streamAnswer = {
             flowOf(FakeChatModelPort.chunk("Hi"), ProviderStreamEvent.Failed(ProviderFailure.UpstreamError))
         }
@@ -196,7 +211,6 @@ class TraceTreeTest(
     @Test
     fun `a refused key has the server and auth spans, neither an error`() {
         val team = spansOf("POST", CHAT, STREAM, key = "Bearer nobody")
-        tracing.reset()
         val admin = spansOf("GET", "/admin/v1/teams", key = "Bearer nobody")
 
         assertEquals(listOf("POST", "auth"), team.names())
@@ -229,7 +243,6 @@ class TraceTreeTest(
                 Triple("POST", CHAT, "POST $CHAT"),
             )
         rows.forEach { (method, path, name) ->
-            tracing.reset()
             assertEquals(listOf(name, "auth"), spansOf(method, path, "not json").names())
         }
     }
@@ -237,11 +250,8 @@ class TraceTreeTest(
     @Test
     fun `a limited team has a rate_limit span, before the model's or alone when refused, none of them an error`() {
         val key = "Bearer ${LimitedTeams(port).team(requests = 1).key}"
-        tracing.reset()
         val allowed = spansOf("POST", CHAT, STREAM, key)
-        tracing.reset()
         val refused = spansOf("POST", CHAT, STREAM, key)
-        tracing.reset()
         limiter.available = false
         val unchecked = spansOf("POST", CHAT, STREAM, key)
 

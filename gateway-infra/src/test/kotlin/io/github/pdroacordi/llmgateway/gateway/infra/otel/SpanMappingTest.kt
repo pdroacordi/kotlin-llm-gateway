@@ -1,5 +1,7 @@
 package io.github.pdroacordi.llmgateway.gateway.infra.otel
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheFinding
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheOutcome
 import io.github.pdroacordi.llmgateway.gateway.core.chat.Deployment
 import io.github.pdroacordi.llmgateway.gateway.core.chat.DeploymentId
 import io.github.pdroacordi.llmgateway.gateway.core.chat.FinishReason
@@ -25,6 +27,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
 import kotlin.time.Duration.Companion.milliseconds
@@ -179,6 +182,42 @@ class SpanMappingTest {
 
         assertEquals("chat _other", facts.name)
         assertFalse("canary" in facts.toString()) { facts.toString() }
+    }
+
+    @ParameterizedTest
+    @CsvSource("HIT, hit", "MISS, miss", "EXPIRED, expired", "CORRUPT, corrupt", "UNAVAILABLE, unavailable")
+    fun `a cache lookup says what it found, and never fails`(
+        outcome: CacheOutcome,
+        label: String,
+    ) {
+        val age = if (outcome == CacheOutcome.HIT) 90.7.seconds else null
+        val facts = SpanMapping.stage(Stage.CacheLookup, StageResult(Ending.Passed, cache = CacheFinding(outcome, age)))
+
+        val expected = mapOf<String, Any>("llmgw.cache.outcome" to label)
+        assertFacts(
+            "cache_lookup",
+            if (age == null) expected else expected + ("llmgw.cache.age" to 90L),
+            false,
+            facts,
+        )
+        assertEquals(SpanKind.INTERNAL, SpanMapping.kind(Stage.CacheLookup))
+        assertEquals("cache_lookup", SpanMapping.stageName(Stage.CacheLookup))
+    }
+
+    @Test
+    fun `a cache lookup that was left or broke says only that`() {
+        assertFacts(
+            "cache_lookup",
+            mapOf("llmgw.cancelled" to true),
+            false,
+            SpanMapping.stage(Stage.CacheLookup, StageResult(Ending.Cancelled)),
+        )
+        assertFacts(
+            "cache_lookup",
+            mapOf("llmgw.error.code" to "internal_error", "error.type" to "internal_error"),
+            true,
+            SpanMapping.stage(Stage.CacheLookup, StageResult(Ending.Crashed)),
+        )
     }
 
     @ParameterizedTest(name = "{0}")

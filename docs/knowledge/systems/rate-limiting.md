@@ -4,9 +4,9 @@ type: system
 title: Rate limiting: requests and tokens per minute per team, one draining bucket per limit in Redis, one Lua script per decision, fails open
 status: active
 tags: [rate-limit, redis, lua, lettuce, teams, tokens, headers, fail-open]
-related: [patterns/one-lua-script-per-decision, patterns/catalog-snapshot-for-a-non-suspending-read, patterns/port-fake-proved-by-a-shared-contract-test, patterns/one-error-funnel, systems/auth-and-teams, systems/cost, systems/observability, systems/request-context-and-errors, systems/local-stack, bugs/redis-peer-that-vanishes-is-not-noticed-under-traffic, bugs/rate-limit-refusal-leaves-a-bucket-that-no-longer-fits, bugs/gateway-with-old-settings-erases-token-debt, bugs/rl-01-tests-pass-without-the-behaviour-they-name, bugs/reporting-span-exporter-logs-every-flap-of-the-collector, bugs/team-store-timeout-resumes-on-default-executor, gotchas/tcp-keepalive-does-not-run-while-data-is-unacknowledged, gotchas/mono-from-future-logs-a-failure-after-the-deadline, gotchas/blockhound-does-not-watch-dispatchers-default]
+related: [patterns/one-lua-script-per-decision, patterns/catalog-snapshot-for-a-non-suspending-read, patterns/port-fake-proved-by-a-shared-contract-test, patterns/one-error-funnel, systems/auth-and-teams, systems/caching, systems/cost, systems/observability, systems/request-context-and-errors, systems/local-stack, bugs/redis-peer-that-vanishes-is-not-noticed-under-traffic, bugs/rate-limit-refusal-leaves-a-bucket-that-no-longer-fits, bugs/gateway-with-old-settings-erases-token-debt, bugs/rl-01-tests-pass-without-the-behaviour-they-name, bugs/reporting-span-exporter-logs-every-flap-of-the-collector, bugs/team-store-timeout-resumes-on-default-executor, gotchas/tcp-keepalive-does-not-run-while-data-is-unacknowledged, gotchas/mono-from-future-logs-a-failure-after-the-deadline, gotchas/blockhound-does-not-watch-dispatchers-default]
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 source_files:
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/ratelimit/Admission.kt
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/ratelimit/RateLimiterPort.kt
@@ -48,7 +48,7 @@ An operator gives a team a number of requests and of tokens per minute with `PUT
 4. The limiter fails open. With no answer within `llmgw.rate-limit.timeout` the call goes on, with no `x-ratelimit-*` header. The start does not need Redis. `RedisRateLimiterFailureIntegrationTest`, `RedisOutageIntegrationTest`, `RateLimitRouteTest` "with no answer from the limiter the call goes on with no limit header".
 5. Absent limit headers mean "not known", never "no limit". `RateLimitHeadersTest`.
 6. Every authenticated `/v1` request counts one request, whatever its result, and a refusal counts none. A refused call has no body read, no provider call and no ledger row. `RateLimitRouteTest` "chat, stream, embeddings and an unknown path count, and a 429 does not", "a refused team's body is not read".
-7. The tokens charged are those of the call's ledger row. Unknown usage is charged nothing. `TokenChargeRouteTest`.
+7. The tokens charged are those of the call's ledger row. Unknown usage is charged nothing, and so is a hit of the response cache, which has no row and counts one request. `TokenChargeRouteTest`, `CacheRouteTest` "a hit uses one request and no tokens, and leaves no ledger row".
 8. A charge is sent at most once and never delays, fails or changes a reply. Only a script that did not run (`NOSCRIPT`) is sent again. `RedisRateLimiterFailureIntegrationTest` "a charge whose connection is cut before the reply is applied once and never sent again", `BufferedTokenChargesTest`, `TokenChargeRouteTest` "a limiter that stops answering changes no reply but the limit headers".
 9. A refusal takes nothing from either limit, and a caller leaves a limit it does not name as it is. `RateLimiterContract` "a refusal for tokens takes no request", "a limit a call does not name keeps its use, which drains until it is named again".
 10. A team with no limit costs no Redis call and has no limit header and no `rate_limit` span. `RateLimitRouteTest` "a team with no limit asks the limiter nothing and gets no limit header", `TraceTreeTest`.
@@ -75,7 +75,7 @@ An operator gives a team a number of requests and of tokens per minute with `PUT
 - **Debt.** A charge can take a bucket past its limit. The excess is carried, so the average holds, up to 5 minutes of the limit: `used` is at most 6 times the limit. Use beyond that is forgiven.
 - **Script** (`rate_limit.lua`, [pattern](../patterns/one-lua-script-per-decision.md)). `admit`: one request and one token must fit, one request is added. `charge`: nothing must fit, n tokens are added. A negative number gives back, for RL-02. The clock is Redis's own `TIME`.
 - **What a step writes.** An admitted call or a charge writes the use and the time of each limit it names, and the expiry. Each limit has its own time, so a caller that does not name a limit, such as a replica that has not refreshed yet, leaves that bucket and its expiry as they are. A refusal writes nothing, with two exceptions: a use stamped ahead of Redis's clock is stamped again, or the team would be refused until the clock caught up; and a key that would expire before its reset, as after a limit was lowered, gets a longer expiry.
-- **Client** (`RedisConnection`, `RateLimitScript`). One Lettuce connection per replica for all callers. While it is down a command fails at once instead of waiting in a queue, no command is ever sent again, and at most 10 000 wait for an answer. Each default of Lettuce does the opposite. The deadline is one `Mono.timeout` over `EVALSHA` and, after `NOSCRIPT`, `EVAL`. It does not cancel the command. How a command or a connection attempt ended reaches Reactor as a value (`Outcome`), because Reactor logs a failure that comes after the deadline. The caller then resumes on `Schedulers.parallel()`, not on the one thread that reads Redis.
+- **Client** (`RedisConnection<String>`, `RateLimitScript`). One Lettuce connection per replica for all the limiter's callers. The response cache has a second `RedisConnection`, with a client and a silence watch of its own, so a large reply never holds back a decision ([caching](caching.md)). The deadline, `Outcome`, `SilenceWatch` and `OutageLog` below are code both share. While it is down a command fails at once instead of waiting in a queue, no command is ever sent again, and at most 10 000 wait for an answer. Each default of Lettuce does the opposite. The deadline is one `Mono.timeout` over `EVALSHA` and, after `NOSCRIPT`, `EVAL`. It does not cancel the command. How a command or a connection attempt ended reaches Reactor as a value (`Outcome`), because Reactor logs a failure that comes after the deadline. The caller then resumes on `Schedulers.parallel()`, not on the one thread that reads Redis.
 - **Noticing a dead connection.** `SilenceWatch` closes the connection when a command has timed out and no answer at all, not even a late one, came in the next 5 s; the next timeout after that triggers it, and Lettuce opens a new connection. A Redis that only answers late keeps its connection. This is needed because TCP keep-alive (idle 5 s, every 1 s, 3 times) sends no probe while a command is unacknowledged, so it covers an idle connection only ([gotcha](../gotchas/tcp-keepalive-does-not-run-while-data-is-unacknowledged.md), [bug](../bugs/redis-peer-that-vanishes-is-not-noticed-under-traffic.md)). `SilenceWatchTest`, `RedisRateLimiterFailureIntegrationTest` "under traffic a Redis that vanishes is left for a new connection within seconds".
 - **Start** (`RedisWarmup`). The connection is opened and the script run once before the server accepts requests, for at most `connect-timeout`. After a failure it tries every second until one attempt succeeds; from then on Lettuce reconnects by itself, at most 1 s apart.
 - **Charging** (`BufferedTokenCharges`). `CallMeter`'s sink is `UsageSinks`: the ledger, then the charges ([cost](cost.md)). `record` skips unknown usage and a team with no token limit, and does a `trySend` to a queue of 10 000. One coroutine on `Dispatchers.Default` takes what waits, adds it up by team and charges each team once.
@@ -127,8 +127,8 @@ docker compose -f deploy/compose.yaml exec -T redis redis-cli HGETALL 'llmgw:rl:
 | Redis restarts | The first call after the reconnect is checked | Buckets are empty: each team gets at most one extra burst, and debts are gone |
 | Failover to a replica | As a restart of the connection | The last writes can be lost. A new clock that is behind drains nothing for that step; one that is ahead drains too much, once |
 | Script cache lost | One more round trip | None |
-| Redis out of memory, `noeviction` | Served unchecked, WARN | The write is refused |
-| A bucket is evicted | None | One extra burst for that team. No `maxmemory` is set today; CACHE-01 must choose an LRU policy, since `volatile-ttl` would evict buckets first |
+| Redis out of memory, `noeviction` | Served unchecked, WARN | The write is refused. The response cache can fill Redis, so never run it with this policy |
+| A bucket is evicted | None | One extra burst for that team. `deploy/compose.yaml` sets 384 MB and `allkeys-lru`. A bucket in use survives while cached replies turn that memory over slowly: at 3 s a turnover it did, within 1 to 2 s it did not ([sizing](caching.md#sizing-redis)) |
 | A bug in the script or the adapter | Served unchecked, ERROR | |
 | Postgres down | The last limits hold, with no age limit | `PUT` gives 503 `team_store_unavailable` |
 | No settings loaded since the start | Only the configured defaults apply | WARN `Team settings not refreshed` |
@@ -172,11 +172,11 @@ docker compose -f deploy/compose.yaml exec -T redis redis-cli HGETALL 'llmgw:rl:
 |---|---|---|
 | `llmgw.redis.uri` | `redis://${LLMGW_REDIS_HOST:127.0.0.1}:${LLMGW_REDIS_PORT:6390}` | `rediss://` for TLS. A user, a password or a query in it stops the start, because the URI could be printed |
 | `llmgw.redis.username`, `llmgw.redis.password` | `${LLMGW_REDIS_USERNAME:}`, `${LLMGW_REDIS_PASSWORD:}` | From the environment only. Blank: the default user, no authentication |
-| `llmgw.redis.connect-timeout` | `2s` | One attempt, and what the start may wait for Redis. Positive, at most 10 s |
+| `llmgw.redis.connect-timeout` | `2s` | One attempt, and what the start may wait for each of the two connections, the limiter's and the cache's, one after the other. Positive, at most 10 s |
 | `llmgw.rate-limit.timeout` | `100ms` | One decision or charge, a `NOSCRIPT` retry included. 1 ms to 1 s |
 | `llmgw.rate-limit.default-requests-per-minute` | none | For a team whose own value is null. 1 to 1 000 000 |
 | `llmgw.rate-limit.default-tokens-per-minute` | none | As above. 1 to 1 000 000 000 |
-| `llmgw.team-settings.refresh-interval` | `30s` | The lag of a changed limit on other replicas. Positive, at most 5 m |
+| `llmgw.team-settings.refresh-interval` | `30s` | The lag of a changed limit or cache lifetime on other replicas. Positive, at most 5 m |
 | `llmgw.team-settings.startup-timeout` | `10s` | The first load, attempts included. Positive, at most 2 m |
 
 A value out of bounds stops the start and names the property, never the value (`StartupFailureTest`). Constants: 5 minutes of debt (`rate_limit.lua` and `InMemoryRateLimiter`), 10 000 waiting charges and 1 s to write them at shutdown (`BufferedTokenCharges`). None of these numbers has a public source; they are this project's judgment.
@@ -186,8 +186,8 @@ A value out of bounds stops the start and names the property, never the value (`
 - **RL-02:** a reservation is "n tokens must fit, add n", a settlement "nothing must fit, add actual minus n". Both run today in the script and in `RateLimiterContract`. A refund that may be retried needs a marker key per call in the same slot.
 - **A change to the arithmetic** goes into `rate_limit.lua` and `InMemoryRateLimiter` together, starting with a red case in `RateLimiterContract`, which runs on both.
 - **Another provider call in a request** (RTE-02) is charged through `CallMeter` with no new code, and counts no second request.
-- **Another user of Redis** takes `RedisConnection`. Its commands must be safe to lose, since a write is never sent again.
-- **Another per-team setting** goes into `TeamSettings` and `loadSettings`, not into a second snapshot.
+- **Another user of Redis** takes a `RedisConnection` of its own (`ofText`, `ofBytes`), as the cache does, if its answers can be large. Its commands must be safe to lose, since a write is never sent again.
+- **Another per-team setting** goes into `TeamSettings` and `loadSettings`, not into a second snapshot, as the cache lifetime did.
 
 ## Tests
 
@@ -209,5 +209,5 @@ A value out of bounds stops the start and names the property, never the value (`
 - The deadline must stay `Mono.timeout`: `withTimeout` resumes on a thread BlockHound does not watch ([bug](../bugs/team-store-timeout-resumes-on-default-executor.md)).
 - Lettuce takes a short lock in `SharedLock.incrementWriters` and one in `DefaultEndpoint.validateWrite`. `RedisWriteBlockHoundIntegration`, a test fixture, allows those two. Without the first, BlockHound's error leaves Lettuce's writer count wrong and later writers spin without end.
 - A command whose write races with a disconnect can be dropped without its future completing. Only the caller's deadline ends it, so no call may go without one.
-- `V4MigrationIntegrationTest` "the applied versions are 1 to 4" fails on the next migration: move the test there and extend its set.
+- `V5MigrationIntegrationTest` "the applied versions are 1 to 5" fails on the next migration: move the test there and extend its set.
 - A success must not reset the limit on outage lines ([bug](../bugs/reporting-span-exporter-logs-every-flap-of-the-collector.md)).

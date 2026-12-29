@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.infra.postgres
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import io.github.pdroacordi.llmgateway.gateway.core.team.KeyCredential
@@ -91,18 +92,27 @@ class PostgresTeamStore(
         team: TeamId,
         limits: TeamLimits,
     ): StoreResult<Team> =
+        change(team, "requests_per_minute = :requests, tokens_per_minute = :tokens") {
+            it
+                .bindOrNull("requests", limits.requests?.value)
+                .bindOrNull("tokens", limits.tokens?.value)
+        }
+
+    override suspend fun setCacheTtl(
+        team: TeamId,
+        ttl: CacheTtl?,
+    ): StoreResult<Team> = change(team, "response_cache_ttl_seconds = :ttl") { it.bindOrNull("ttl", ttl?.seconds) }
+
+    /** [assignments] is a constant of this file. */
+    private suspend fun change(
+        team: TeamId,
+        assignments: String,
+        bind: (DatabaseClient.GenericExecuteSpec) -> DatabaseClient.GenericExecuteSpec,
+    ): StoreResult<Team> =
         guard.guarded {
+            val statement = client.sql("UPDATE teams SET $assignments WHERE id = :id RETURNING $TEAM_COLUMNS")
             val changed =
-                client
-                    .sql(
-                        """
-                        UPDATE teams SET requests_per_minute = :requests, tokens_per_minute = :tokens
-                        WHERE id = :id
-                        RETURNING $TEAM_COLUMNS
-                        """.trimIndent(),
-                    ).bind("id", team.value.toJavaUuid())
-                    .bindOrNull("requests", limits.requests?.value)
-                    .bindOrNull("tokens", limits.tokens?.value)
+                bind(statement.bind("id", team.value.toJavaUuid()))
                     .map { row, _ -> row.team() }
                     .awaitOneOrNull()
             if (changed == null) StoreResult.Failed(TeamStoreFailure.TeamNotFound) else StoreResult.Ok(changed)
@@ -114,10 +124,11 @@ class PostgresTeamStore(
                 client
                     .sql(
                         """
-                        SELECT id, requests_per_minute, tokens_per_minute FROM teams
+                        SELECT id, requests_per_minute, tokens_per_minute, response_cache_ttl_seconds FROM teams
                         WHERE requests_per_minute IS NOT NULL OR tokens_per_minute IS NOT NULL
+                           OR response_cache_ttl_seconds IS NOT NULL
                         """.trimIndent(),
-                    ).map { row, _ -> TeamSettings(TeamId(row.uuid("id")), row.limits()) }
+                    ).map { row, _ -> TeamSettings(TeamId(row.uuid("id")), row.limits(), row.cacheTtl()) }
                     .flow()
                     .toList()
             StoreResult.Ok(rows)
@@ -175,19 +186,12 @@ class PostgresTeamStore(
                     .map { row, _ -> row.teamKey() }
                     .flow()
                     .toList()
-            if (rows.isEmpty() && !exists(team)) {
+            if (rows.isEmpty() && !client.hasTeam(team)) {
                 StoreResult.Failed(TeamStoreFailure.TeamNotFound)
             } else {
                 StoreResult.Ok(rows.toPage(page))
             }
         }
-
-    private suspend fun exists(team: TeamId): Boolean =
-        client
-            .sql("SELECT 1 AS found FROM teams WHERE id = :id")
-            .bind("id", team.value.toJavaUuid())
-            .map { row, _ -> row.get("found") }
-            .awaitSingleOrNull() != null
 
     override suspend fun revokeKey(
         team: TeamId,
@@ -212,9 +216,16 @@ class PostgresTeamStore(
         }
 
     private companion object {
-        const val TEAM_COLUMNS = "id, name, created_at, requests_per_minute, tokens_per_minute"
+        const val TEAM_COLUMNS =
+            "id, name, created_at, requests_per_minute, tokens_per_minute, response_cache_ttl_seconds"
         const val KEY_COLUMNS = "id, team_id, name, hint, created_at, expires_at, revoked_at"
         const val FOREIGN_KEY_VIOLATION = "23503"
         val log: Logger = LoggerFactory.getLogger(PostgresTeamStore::class.java)
     }
 }
+
+private suspend fun DatabaseClient.hasTeam(team: TeamId): Boolean =
+    sql("SELECT 1 AS found FROM teams WHERE id = :id")
+        .bind("id", team.value.toJavaUuid())
+        .map { row, _ -> row.get("found") }
+        .awaitSingleOrNull() != null

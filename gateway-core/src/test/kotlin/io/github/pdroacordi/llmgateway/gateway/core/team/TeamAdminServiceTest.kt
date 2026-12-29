@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.team
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.error.GatewayError
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.RequestsPerMinute
@@ -175,6 +176,18 @@ class TeamAdminServiceTest {
             assertEquals(team.copy(limits = LIMITS), service.setLimits(team.id, LIMITS).ok())
 
             assertEquals(LIMITS, settings.limits(team.id))
+        }
+
+    @Test
+    fun `a cache lifetime is stored and holds here at once`() =
+        runTest {
+            val team = team()
+
+            assertEquals(CacheTtl(60), service.setCacheTtl(team.id, CacheTtl(60)).ok().cacheTtl)
+            assertEquals(CacheTtl(60), settings.cacheTtl(team.id))
+
+            assertNull(service.setCacheTtl(team.id, null).ok().cacheTtl)
+            assertNull(settings.cacheTtl(team.id))
         }
 
     @Test

@@ -4,9 +4,9 @@ type: system
 title: Cost: an append-only price catalog, a pure calculation that gives an exact cost or the reason there is none, and an append-only usage ledger with one row per billed call
 status: active
 tags: [cost, prices, money, postgres, admin, usage, ledger, cache-write, service-tier]
-related: [patterns/catalog-snapshot-for-a-non-suspending-read, patterns/bounded-queue-then-idempotent-batch, patterns/port-fake-proved-by-a-shared-contract-test, patterns/one-error-funnel, systems/provider-adapters, systems/auth-and-teams, systems/rate-limiting, systems/request-context-and-errors, systems/local-stack, bugs/price-add-gives-500-after-storing-the-row, bugs/price-tier-accepted-that-no-call-or-any-unreadable-call-matches, bugs/team-store-timeout-resumes-on-default-executor, bugs/usage-events-lost-after-close-are-not-all-logged, bugs/stream-usage-event-lost-when-the-span-end-throws, bugs/postgres-deadlock-drops-a-lone-usage-event, gotchas/r2dbc-postgresql-deadlock-is-uncategorized-and-unknown-sqlstates-look-like-an-outage, gotchas/blockhound-does-not-watch-dispatchers-default, gotchas/jackson-big-decimal-float-overflow-raises-bare-number-format-exception]
+related: [patterns/catalog-snapshot-for-a-non-suspending-read, patterns/bounded-queue-then-idempotent-batch, patterns/port-fake-proved-by-a-shared-contract-test, patterns/one-error-funnel, systems/provider-adapters, systems/auth-and-teams, systems/rate-limiting, systems/caching, systems/request-context-and-errors, systems/local-stack, bugs/price-add-gives-500-after-storing-the-row, bugs/price-tier-accepted-that-no-call-or-any-unreadable-call-matches, bugs/team-store-timeout-resumes-on-default-executor, bugs/usage-events-lost-after-close-are-not-all-logged, bugs/stream-usage-event-lost-when-the-span-end-throws, bugs/postgres-deadlock-drops-a-lone-usage-event, gotchas/r2dbc-postgresql-deadlock-is-uncategorized-and-unknown-sqlstates-look-like-an-outage, gotchas/blockhound-does-not-watch-dispatchers-default, gotchas/jackson-big-decimal-float-overflow-raises-bare-number-format-exception]
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 source_files:
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/cost/Billability.kt
   - gateway-core/src/main/kotlin/io/github/pdroacordi/llmgateway/gateway/core/cost/CallCost.kt
@@ -115,6 +115,7 @@ The ledger ([ADR-025](../../DECISIONS.md#adr-025)):
 | `UpstreamTimeout` or `UpstreamError` with nothing received | `failed` | null | `usage_unknown` |
 | Embeddings reply dropped by a shutdown (`EmbeddingResult.Abandoned`) | `failed` | null | `usage_unknown` |
 | Any other `ProviderFailure` with nothing received, `EmbeddingResult.Busy`, refused before the service (401, bad body, budget) | no row | | |
+| A hit of the response cache: no provider call | no row | | |
 
 - **Meter** (`CallMeter.kt:17`). `ChatCompletionService` and `EmbeddingService` call it once per provider call, `CallIndex.FIRST` until RTE-02. Its inline `metering` records a cancellation or a bug in a `finally` and catches neither. It runs inside the traced stage, so a span that fails to end cannot record a call twice. A stream is recorded first in the flow's `finally`, before the span's end and `onEnd`. A non-stream call is recorded before its reply is written.
 - **Two sinks.** The meter's sink is `UsageSinks`: the ledger first, then `BufferedTokenCharges`, which charges the same tokens to the team's rate limit ([rate-limiting](rate-limiting.md)). A row with `usage_unknown` charges nothing there.
@@ -123,7 +124,7 @@ The ledger ([ADR-025](../../DECISIONS.md#adr-025)):
 - **Append** (`PostgresUsageLedger.kt:15`, `UsageRows.kt`, [er-usage-ledger](../../diagrams/er-usage-ledger.md)). `INSERT ... SELECT FROM unnest(...) ON CONFLICT DO NOTHING`: one array per column and one SQL text for every batch size, all rows or none. Enum values are written out in `UsageRows`, so renaming a constant changes no stored data.
 - **Retry.** An outage keeps the batch and tries again after 100 ms, doubling to 5 s, for as long as it lasts. An exception means a refused row or a bug: the batch goes in one event at a time, and an event that fails alone is dropped as `refused`.
 - **Stop.** The web server stops first. `close()` then lets the writer finish the queue for at most `shutdown-timeout`. Spring closes the sink before the ledger and the pool, because it is built from them (`UsageLedgerShutdownTest`).
-- **What a client sees.** `x-gateway-cost-usd` on a 200 chat or embeddings reply. On a stream, `llmgw.cost_usd` on the chunk that carries `usage`, only with `include_usage`. The value is a decimal string in USD, exact, at most 12 decimals. `withGatewayMember` builds the one `llmgw` object: the provider's members without the gateway's two names, then the gateway's.
+- **What a client sees.** `x-gateway-cost-usd` on a 200 chat or embeddings reply. A hit of the response cache has `0`, though its body repeats the first call's `usage`; what it saved is not recorded ([caching](caching.md)). On a stream, `llmgw.cost_usd` on the chunk that carries `usage`, only with `include_usage`. The value is a decimal string in USD, exact, at most 12 decimals. `withGatewayMember` builds the one `llmgw` object: the provider's members without the gateway's two names, then the gateway's.
 
 ## Reading the ledger
 
@@ -307,7 +308,7 @@ A value out of bounds stops the start and names the property (`StartupFailureTes
 
 ## Gotchas
 
-- `V4MigrationIntegrationTest` "the applied versions are 1 to 4" fails on the next migration: move the test there and extend its set.
+- `V5MigrationIntegrationTest` "the applied versions are 1 to 5" fails on the next migration: move the test there and extend its set.
 - A block passed to `CallMeter.metering` reports its own ending as its last act. An exception after that records the call twice under one key, and the second event is dropped as a duplicate.
 - A success must not reset the limit on loss lines ([bug](../bugs/reporting-span-exporter-logs-every-flap-of-the-collector.md)).
 - BlockHound does not watch `Dispatchers.Default`, where the refresher and the ledger writer run, so a blocking call there fails no test ([gotcha](../gotchas/blockhound-does-not-watch-dispatchers-default.md)). `PricesEndToEndTest` and `UsageLedgerBlockHoundIntegrationTest` use `Schedulers.parallel()` for that reason.

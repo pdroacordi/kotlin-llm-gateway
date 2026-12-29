@@ -201,6 +201,7 @@ Limits must hold across replicas with one round trip per decision; the exact cac
 - Redis holds only state that may be lost: no persistence, and a restart gives each team at most one extra burst. The gateway starts and serves without Redis.
 - Every key of a team carries its ID as the hash tag, so its keys share a Cluster slot. No Cluster client is built (OPS-02).
 - When CACHE-01 sets `maxmemory`, the policy must be an LRU one: `volatile-ttl` would evict the buckets first.
+- 2026-12-28 (CACHE-01): Redis runs with `maxmemory` and `allkeys-lru`, never `noeviction`: a full cache would make Redis refuse the limiter's writes too. The cache has its own connection, so a large reply does not hold back a limit decision.
 
 ---
 
@@ -491,6 +492,9 @@ Full options and reasoning in [GW-01](specs/GW-01-chat-completions.md), ADR-GW-0
 ### Revision (2026-11-05)
 Core may measure a member in `extras` without promoting it, if it never branches on the value. `UsageEstimator` and `StreamTally` count the characters of `tool_calls` there. Reason: promotion would put tool types in core and rework both adapters' readers and writers for a count used only when a provider omits usage. A member core or the app acts on is still promoted. Options and reasoning in [GW-06](specs/GW-06-tools-and-response-format.md), ADR-GW-06-003.
 
+### Revision (2026-12-28)
+Core may also ask whether a member in `extras` is present and not `null`, without reading its value. The response cache does so for a reply's `refusal`, and by name alone for `web_search_options`. Reason: promoting `refusal` would give every reply on both adapters a field with three states, for one yes-or-no question. A member whose value core acts on is still promoted. Reasoning in [CACHE-01](specs/CACHE-01-exact-response-cache.md), section 5.
+
 ---
 
 <a id="adr-019"></a>
@@ -748,6 +752,41 @@ Full options and reasoning in [RL-01](specs/RL-01-team-rate-limits.md), ADR-RL-0
 - RTE-01: `GET /v1/models` counts as a request unless RTE-01 excludes it.
 - COST-03: budgets are not limits. They need their own store and their own answer to an outage.
 - An agent's calls spend its team's limits (ADR-011), so AGT-02 honours `retry-after`.
+
+---
+
+<a id="adr-027"></a>
+## ADR-027: Response cache contract
+
+- **Status:** Accepted
+- **Date:** 2026-12-28
+
+### Context
+CACHE-02, CACHE-04, GRD-01, GRD-02, RTE-01, RTE-02, COST-03, OBS-02 and OPS-02 all meet the response cache. Each needs one answer to: whose replies are stored, what makes two requests equal, what may be stored, what a hit is to the client and the ledger, and what an outage does.
+
+### Options
+Full options and reasoning in [CACHE-01](specs/CACHE-01-exact-response-cache.md), ADR-CACHE-01-001 to -008. In short:
+- Consent: on for everyone; per request; per team.
+- Key: a list of members that count; the raw body; fully canonical JSON; the parsed request less a short list.
+- Hit: rewritten `id` and `usage`; the stored reply unchanged.
+- Client control: headers of our own; standard `Cache-Control`.
+
+### Decision
+- **Consent:** off until an operator gives the team a lifetime, at most 24 hours. A request can shorten or refuse it, never extend it.
+- **Key:** two requests share a key only if the gateway would send the provider the same request. It is an HMAC over the team, the resolved provider and model, and every member but `metadata`, `user`, `safety_identifier`, `prompt_cache_key` and the stream members. An unknown member is always covered. Member order is ignored only on the request, a message and a text part.
+- **Position:** after auth, the request limit, input guardrails and model resolution; before the provider. The key is therefore computed after redaction.
+- **Stored:** only a complete answer with reported usage, from the provider and model in the key. Never an error, or a cut, filtered, refused or empty reply. The prompt is never stored.
+- **Hit:** the stored body unchanged, with `x-gateway-cache: hit`, `age` and a cost of `0`. It counts one request and no tokens ([ADR-026](#adr-026)), and has no ledger row ([ADR-025](#adr-025)) and no `chat` span.
+- **Client:** `no-cache`, `no-store` and `max-age` in their HTTP meaning, and `x-gateway-cache-ttl`.
+- **Outage:** always a miss, after at most `llmgw.cache.lookup-timeout`. A write never delays a reply and is never retried.
+
+### Consequences
+- A new typed field on a request type fails a test until the key covers it or says why not. A change to the encoding, the stored format or what an adapter sends for the same call raises the version in the key's name.
+- GRD-01 must run its output rules on a hit, or put the policy's version in the key.
+- RTE-02 need not avoid storing fallback replies: a reply from another model than the key's is refused.
+- CACHE-04 reads and writes the same entries: `stream` is not in the key.
+- CACHE-02 stores something derived from a prompt, so it needs its own opt-in.
+- What a hit saved is not recorded. The entry keeps the usage to price it, if COST-03 wants it.
 
 ---
 

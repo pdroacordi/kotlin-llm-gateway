@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.core.team
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.CacheTtl
 import io.github.pdroacordi.llmgateway.gateway.core.error.TeamStoreFailure
 import io.github.pdroacordi.llmgateway.gateway.core.ratelimit.TeamLimits
 import java.time.Instant
@@ -75,10 +76,20 @@ class InMemoryTeamStore : TeamStorePort {
     override suspend fun setLimits(
         team: TeamId,
         limits: TeamLimits,
+    ): StoreResult<Team> = change(team) { it.copy(limits = limits) }
+
+    override suspend fun setCacheTtl(
+        team: TeamId,
+        ttl: CacheTtl?,
+    ): StoreResult<Team> = change(team) { it.copy(cacheTtl = ttl) }
+
+    private fun change(
+        team: TeamId,
+        with: (Team) -> Team,
     ): StoreResult<Team> =
         whenAvailable {
             synchronized(this) {
-                val changed = teams[team]?.copy(limits = limits)
+                val changed = teams[team]?.let(with)
                 if (changed == null) {
                     StoreResult.Failed(TeamStoreFailure.TeamNotFound)
                 } else {
@@ -90,7 +101,11 @@ class InMemoryTeamStore : TeamStorePort {
 
     override suspend fun loadSettings(): StoreResult<List<TeamSettings>> =
         whenAvailable {
-            StoreResult.Ok(teams.values.filter { it.limits != TeamLimits.NONE }.map { TeamSettings(it.id, it.limits) })
+            StoreResult.Ok(
+                teams.values
+                    .filter { it.limits != TeamLimits.NONE || it.cacheTtl != null }
+                    .map { TeamSettings(it.id, it.limits, it.cacheTtl) },
+            )
         }
 
     override suspend fun createKey(key: NewTeamKey): StoreResult<TeamKey> =

@@ -1,5 +1,6 @@
 package io.github.pdroacordi.llmgateway.gateway.app.chat
 
+import io.github.pdroacordi.llmgateway.gateway.core.cache.ResponseCache
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatCompletionService
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ChatModelPort
 import io.github.pdroacordi.llmgateway.gateway.core.chat.ModelResolver
@@ -24,7 +25,8 @@ class ChatConfiguration {
         port: ChatModelPort,
         estimator: UsageEstimator,
         meter: CallMeter,
-    ): ChatCompletionService = ChatCompletionService(resolver, port, estimator, TimeSource.Monotonic, meter)
+        cache: ResponseCache,
+    ): ChatCompletionService = ChatCompletionService(resolver, port, estimator, TimeSource.Monotonic, meter, cache)
 
     @Bean
     fun chatHandler(
